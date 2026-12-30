@@ -1,5 +1,22 @@
 # DEVX Changelog
 
+## 0.4.0 — 2026-12-30 (tuples)
+
+- Language: tuples `(A, B, ...)` on both backends — literals,
+  1-tuples `(x,)`, numeric indexes `t.0`, flat let-destructuring
+  `let (a, b) = t`, tuple-typed struct fields and fn
+  parameters/returns, generic instantiation over tuple types.
+  Elements are immutable; a tuple is `Copy` iff all elements
+  are. C backend: per-shape `DevxTuple_*` structs with
+  clone/eq/fmt helpers and sequenced element materialization.
+- Fixes with regression tests: the lexer read `1.0` as a float
+  after `.`, breaking chained indexes (`t.1.0`); generic
+  inference through tuple parameters bound the type variable
+  instead of the concrete element type.
+- Tests: 106 → 123. `examples/tuples.devx` byte-identical across
+  backends. Known limits: no nested destructuring, no tuple
+  `match` patterns, no element assignment.
+
 ## 0.3.0 — 2026-12-30 (closures + string builder)
 
 - Language: first-class function values. Lambdas

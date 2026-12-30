@@ -18,7 +18,7 @@ from checker import Checker
 from diag import DevxError
 from parser import parse_source
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 HELP = """devxc — the DEVX compiler (v0.2).
 

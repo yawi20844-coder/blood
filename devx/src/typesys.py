@@ -5,6 +5,7 @@ for generic instantiation memoization):
 
     ('void',) ('bool',) ('i64',) ('f64',) ('str',)
     ('list', elem)
+    ('tuple', (elem, ...))         tuple of fixed arity (>= 1 via `(T,)`)
     ('option', elem)
     ('result', ok, err)
     ('named', 'Point')            struct or enum type
@@ -46,6 +47,8 @@ def named(name):
 
 
 def is_copy(ty):
+    if ty is not None and ty[0] == "tuple":
+        return all(is_copy(e) for e in ty[1])
     return ty in (BOOL, I64, F64)
 
 
@@ -65,6 +68,11 @@ def type_str(ty):
         return f"Option<{type_str(ty[1])}>"
     if kind == "result":
         return f"Result<{type_str(ty[1])}, {type_str(ty[2])}>"
+    if kind == "tuple":
+        inner = ", ".join(type_str(e) for e in ty[1])
+        if len(ty[1]) == 1:
+            inner += ","
+        return f"({inner})"
     if kind == "named":
         return ty[1]
     if kind == "var":
@@ -88,6 +96,8 @@ def substitute(ty, subst):
         return (kind, substitute(ty[1], subst))
     if kind == "result":
         return ("result", substitute(ty[1], subst), substitute(ty[2], subst))
+    if kind == "tuple":
+        return ("tuple", tuple(substitute(e, subst) for e in ty[1]))
     if kind == "fn":
         return ("fn", tuple(substitute(p, subst) for p in ty[1]),
                 substitute(ty[2], subst))
@@ -104,6 +114,8 @@ def contains_var(ty, name=None):
         return contains_var(ty[1], name)
     if kind == "result":
         return contains_var(ty[1], name) or contains_var(ty[2], name)
+    if kind == "tuple":
+        return any(contains_var(e, name) for e in ty[1])
     if kind == "fn":
         return (any(contains_var(p, name) for p in ty[1])
                 or contains_var(ty[2], name))
@@ -135,6 +147,10 @@ def unify(pattern, actual, subst):
     if pk == "result":
         return (unify(pattern[1], actual[1], subst)
                 and unify(pattern[2], actual[2], subst))
+    if pk == "tuple":
+        if len(pattern[1]) != len(actual[1]):
+            return False
+        return all(unify(p, a, subst) for p, a in zip(pattern[1], actual[1]))
     if pk == "named":
         return pattern[1] == actual[1]
     if pk == "fn":
@@ -175,6 +191,8 @@ def mangle(ty):
         return f"option_{mangle(ty[1])}"
     if kind == "result":
         return f"result_{mangle(ty[1])}_{mangle(ty[2])}"
+    if kind == "tuple":
+        return "tuple_" + "_".join(mangle(e) for e in ty[1])
     if kind == "named":
         return ty[1]
     if kind == "var":

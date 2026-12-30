@@ -81,7 +81,12 @@ def tokenize(source, filename=None):
             while i < n and (source[i].isdigit() or source[i] == "_"):
                 advance()
             is_float = False
-            if i < n and source[i] == "." and i + 1 < n and source[i + 1].isdigit():
+            # After a `.` (field access) digits are a tuple index, not a
+            # float: `t.1.0` must lex as INT OP INT, not FLOAT 1.0.
+            prev_is_dot = (tokens and tokens[-1].type == "OP"
+                           and tokens[-1].value == ".")
+            if not prev_is_dot and i < n and source[i] == "." \
+                    and i + 1 < n and source[i + 1].isdigit():
                 is_float = True
                 advance()
                 while i < n and (source[i].isdigit() or source[i] == "_"):

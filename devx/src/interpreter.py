@@ -145,6 +145,9 @@ def coerce(value, ty):
         return float(value)
     if ty and ty[0] == "list" and isinstance(value, list):
         return [coerce(v, ty[1]) for v in value]
+    if ty and ty[0] == "tuple" and isinstance(value, tuple) \
+            and len(value) == len(ty[1]):
+        return tuple(coerce(v, et) for v, et in zip(value, ty[1]))
     return value
 
 
@@ -165,6 +168,9 @@ def devx_str(v):
         return v
     if isinstance(v, list):
         return "[" + ", ".join(devx_str(x) for x in v) + "]"
+    if isinstance(v, tuple):
+        inner = ", ".join(devx_str(x) for x in v)
+        return f"({inner}{',' if len(v) == 1 else ''})"
     if isinstance(v, dict):
         return json.dumps(v, ensure_ascii=False)
     if isinstance(v, StructVal):
@@ -194,6 +200,8 @@ def devx_equal(a, b):
         return a is None and b is None
     if isinstance(a, list):
         return len(a) == len(b) and all(devx_equal(x, y) for x, y in zip(a, b))
+    if isinstance(a, tuple):
+        return len(a) == len(b) and all(devx_equal(x, y) for x, y in zip(a, b))
     if isinstance(a, dict):
         return a.keys() == b.keys() and all(devx_equal(a[k], b[k]) for k in a)
     if isinstance(a, StructVal):
@@ -210,6 +218,8 @@ def devx_equal(a, b):
 def clone_value(v):
     if isinstance(v, list):
         return [clone_value(x) for x in v]
+    if isinstance(v, tuple):
+        return tuple(clone_value(x) for x in v)
     if isinstance(v, dict):
         return {k: clone_value(val) for k, val in v.items()}
     if isinstance(v, StructVal):
@@ -233,6 +243,8 @@ def typename_of(v):
         return "str"
     if isinstance(v, list):
         return "list"
+    if isinstance(v, tuple):
+        return "tuple"
     if isinstance(v, StructVal):
         return v.type_name
     if isinstance(v, EnumVal):
@@ -288,7 +300,14 @@ class Interpreter:
             value = self.eval(node["init"], env)
             declared = node.get("declared_ty") or node["init"].get("ty")
             value = coerce(value, declared)
-            env.declare(node["name"], value, mutable=node["mutable"], ty=declared)
+            names = node.get("names")
+            if names:
+                for i, nm in enumerate(names):
+                    et = declared[1][i] if declared and declared[0] == "tuple" \
+                        and i < len(declared[1]) else None
+                    env.declare(nm, value[i], mutable=node["mutable"], ty=et)
+            else:
+                env.declare(node["name"], value, mutable=node["mutable"], ty=declared)
             return UNIT
         if kind == "exprstmt":
             return self.eval(node["value"], env)
@@ -385,6 +404,13 @@ class Interpreter:
         if name in self.structs or name in self.enums or name in ("Option", "Result"):
             return TypeVal(name)
         raise self._err(f"unknown variable {name!r}", node)
+
+    def eval_tuple(self, node, env):
+        values = [self.eval(e, env) for e in node["elements"]]
+        ty = node.get("ty")
+        if ty is not None and ty[0] == "tuple" and len(ty[1]) == len(values):
+            values = [coerce(v, et) for v, et in zip(values, ty[1])]
+        return tuple(values)
 
     def eval_list(self, node, env):
         values = [self.eval(e, env) for e in node["elements"]]
@@ -598,6 +624,8 @@ class Interpreter:
             if name in receiver.fields:
                 return receiver.fields[name]
             raise self._err(f"{receiver.type_name} has no field {name!r}", node)
+        if isinstance(receiver, tuple):
+            return receiver[int(name)]
         if isinstance(receiver, dict):
             if name in receiver:
                 return receiver[name]

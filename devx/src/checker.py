@@ -193,6 +193,9 @@ class Checker:
             for p in ty[1]:
                 self._validate_type_refs(p, node, type_params)
             self._validate_type_refs(ty[2], node, type_params)
+        elif kind == "tuple":
+            for e in ty[1]:
+                self._validate_type_refs(e, node, type_params)
 
     def _register_consts(self):
         for prog in self.programs:
@@ -396,10 +399,24 @@ class Checker:
                 ty = declared
             else:
                 ty = self.check_expr(node["init"], env)
-            if ty == UNKNOWN and self._ctx["authoritative"]:
-                raise err(f"cannot infer the type of {node['name']!r}; add an annotation",
-                          node)
-            self._declare(env, node["name"], ty, node["mutable"], node)
+            names = node.get("names")
+            if names:
+                if ty != UNKNOWN and (ty[0] != "tuple"
+                                      or len(ty[1]) != len(names)):
+                    raise err(f"cannot destructure a {type_str(ty)} into "
+                              f"{len(names)} names (expected a "
+                              f"{len(names)}-tuple)", node)
+                if ty == UNKNOWN and self._ctx["authoritative"]:
+                    raise err("cannot infer the type of a destructured tuple; "
+                              "add an annotation", node)
+                elem_tys = ty[1] if ty[0] == "tuple" else (UNKNOWN,) * len(names)
+                for nm, et in zip(names, elem_tys):
+                    self._declare(env, nm, et, node["mutable"], node)
+            else:
+                if ty == UNKNOWN and self._ctx["authoritative"]:
+                    raise err(f"cannot infer the type of {node['name']!r}; add an annotation",
+                              node)
+                self._declare(env, node["name"], ty, node["mutable"], node)
             node["declared_ty"] = ty
             if node["init"]["kind"] == "name" and not is_copy(ty):
                 self._mark_moved(node["init"], env)
@@ -654,6 +671,30 @@ class Checker:
             elem_ty = UNKNOWN
         node["elem_ty"] = elem_ty
         return ("list", elem_ty)
+
+    def _expr_tuple(self, node, env, expected):
+        elems = node["elements"]
+        exp_elems = None
+        if expected is not None and expected[0] == "tuple" \
+                and len(expected[1]) == len(elems):
+            exp_elems = expected[1]
+        tys = []
+        for i, el in enumerate(elems):
+            et = exp_elems[i] if exp_elems is not None else None
+            actual = self.check_expr(el, env, expected=et)
+            if et is not None:
+                self._expect(el, et, actual)
+                # Keep the expected type unless it still contains type
+                # variables (generic call): then the actual type is the
+                # concrete one the caller's unify() must bind from.
+                tys.append(actual if contains_var(et) else et)
+            else:
+                tys.append(actual)
+            if tys[-1] == VOID:
+                raise err("a tuple element cannot be void", el)
+            if el["kind"] == "name" and not is_copy(tys[-1]):
+                self._mark_moved(el, env)
+        return ("tuple", tuple(tys))
 
     def _expr_struct_lit(self, node, env, expected):
         tname = node["type_name"]
@@ -1278,8 +1319,9 @@ class Checker:
                 return
             if kind == "let":
                 walk(node.get("init"))
-                if node.get("name"):
-                    scopes[-1].add(node["name"])
+                for nm in (node.get("names")
+                           or ([node["name"]] if node.get("name") else [])):
+                    scopes[-1].add(nm)
                 return
             if kind == "for":
                 walk(node.get("iterable"))
@@ -1823,6 +1865,15 @@ class Checker:
                 raise err(f"{recv_ty[1]} has no field {name!r} "
                           f"(fields: {', '.join(fields)})", node)
             return fields[name]
+        if recv_ty[0] == "tuple":
+            if not name.isdigit():
+                raise err(f"tuple fields are indexes 0..{len(recv_ty[1]) - 1}, "
+                          f"got {name!r}", node)
+            idx = int(name)
+            if idx >= len(recv_ty[1]):
+                raise err(f"tuple index {idx} out of range "
+                          f"(arity {len(recv_ty[1])})", node)
+            return recv_ty[1][idx]
         if recv_ty == ("json",):
             return ("json",)
         raise err(f"cannot access field {name!r} on a {type_str(recv_ty)}", node)
@@ -1885,6 +1936,9 @@ class Checker:
                 actual = self.check_expr(value, env)
                 node["target_ty"] = ("json",)
                 return VOID  # assignment has no value
+            if recv_ty[0] == "tuple":
+                raise err("cannot assign to a tuple element (tuples are "
+                          "immutable; build a new tuple instead)", target)
             if not (recv_ty[0] == "named" and recv_ty[1] in self.structs):
                 raise err(f"cannot assign field {target['name']!r} on a "
                           f"{type_str(recv_ty)}", target)

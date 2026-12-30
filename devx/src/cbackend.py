@@ -530,6 +530,11 @@ class CBackend:
                 self.param_types.add(ty)
                 self._ensure_type(ty[1])
                 self._ensure_type(ty[2])
+        elif kind == "tuple":
+            if ty not in self.param_types:
+                self.param_types.add(ty)
+                for e in ty[1]:
+                    self._ensure_type(e)
         elif kind == "named":
             if ty[1] not in self.named_needed:
                 self.named_needed.add(ty[1])
@@ -570,6 +575,8 @@ class CBackend:
             return f"DevxOption_{mangle(ty)}"
         if kind == "result":
             return f"DevxResult_{mangle(ty)}"
+        if kind == "tuple":
+            return f"DevxTuple_{mangle(ty)}"
         if kind == "fn":
             return f"DevxFn_{mangle(ty)}"
         if kind == "var":
@@ -598,6 +605,9 @@ class CBackend:
                 if inner[0] in ("named", "option", "result"):
                     deps.append(inner)
             return deps
+        if kind == "tuple":
+            return [e for e in ty[1]
+                    if e[0] in ("named", "option", "result", "tuple")]
         if kind == "named":
             name = ty[1]
             if name in self.structs:
@@ -659,6 +669,8 @@ class CBackend:
             return f"DevxOption_{mangle(ty)}"
         if kind == "result":
             return f"DevxResult_{mangle(ty)}"
+        if kind == "tuple":
+            return f"DevxTuple_{mangle(ty)}"
         raise AssertionError(ty)
 
     def _define_type(self, ty):
@@ -679,6 +691,12 @@ class CBackend:
             err_c = self.c_type(ty[2]) if ty[2] != VOID else "int64_t"
             base = self._param_base(ty)
             lines.append(f"struct {base} {{ bool ok; {ok_c} val; {err_c} err; }};")
+            return lines
+        if kind == "tuple":
+            base = self._param_base(ty)
+            fields = " ".join(f"{self.c_type(et)} a{i};"
+                              for i, et in enumerate(ty[1]))
+            lines.append(f"struct {base} {{ {fields} }};")
             return lines
         if kind == "named":
             name = ty[1]
@@ -907,6 +925,11 @@ class CBackend:
             if ty[2] != VOID:
                 L.append(f"    out.err = {self._clone_expr('v.err', ty[2])};")
             L.append("    return out;")
+        elif ty[0] == "tuple":
+            L.append(f"    {ct} out;")
+            for i, et in enumerate(ty[1]):
+                L.append(f"    out.a{i} = {self._clone_expr(f'v.a{i}', et)};")
+            L.append("    return out;")
         elif ty[0] == "named" and ty[1] in self.structs:
             L.append(f"    {ct} out;")
             for f in self.structs[ty[1]]["fields"]:
@@ -957,6 +980,10 @@ class CBackend:
                 L.append(f"    return {conds[0]};")
             else:
                 L.append("    return true;")
+        elif ty[0] == "tuple":
+            for i, et in enumerate(ty[1]):
+                L.append(f"    if (!{self._eq_expr(f'a.a{i}', f'b.a{i}', et)}) return false;")
+            L.append("    return true;")
         elif ty[0] == "named" and ty[1] in self.structs:
             for f in self.structs[ty[1]]["fields"]:
                 L.append(f"    if (!{self._eq_expr('a.' + f['name'], 'b.' + f['name'], f['ty'])}) return false;")
@@ -1015,6 +1042,15 @@ class CBackend:
                 L.append(f"    if (v.ok) devx_sb_app(&sb, {self._fmt_expr('v.val', ty[1])});")
             elif ty[2] != VOID:
                 L.append(f"    if (!v.ok) devx_sb_app(&sb, {self._fmt_expr('v.err', ty[2])});")
+            L.append('    devx_sb_app(&sb, ")");')
+        elif ty[0] == "tuple":
+            L.append('    devx_sb_app(&sb, "(");')
+            for i, et in enumerate(ty[1]):
+                if i:
+                    L.append('    devx_sb_app(&sb, ", ");')
+                L.append(f"    devx_sb_app(&sb, {self._fmt_expr(f'v.a{i}', et)});")
+            if len(ty[1]) == 1:
+                L.append('    devx_sb_app(&sb, ",");')
             L.append('    devx_sb_app(&sb, ")");')
         elif ty[0] == "named" and ty[1] in self.structs:
             L.append(f'    devx_sb_app(&sb, "{ty[1]} {{ ");')
@@ -1436,6 +1472,19 @@ class _FnGen:
         kind = node["kind"]
         if kind == "let":
             ty = node.get("declared_ty") or (node["init"].get("ty") or I64)
+            names = node.get("names")
+            if names:
+                value_expr = self.gen_expr(node["init"])
+                value_expr = self.cast(value_expr, node["init"].get("ty"), ty)
+                tmp = self.fresh("__tup")
+                self.emit(f"{self.b.c_type(ty)} {tmp} = {value_expr};")
+                elem_tys = ty[1] if ty and ty[0] == "tuple" \
+                    else (I64,) * len(names)
+                for i, nm in enumerate(names):
+                    et = elem_tys[i]
+                    self.emit(f"{self.b.c_type(et)} v_{nm} = {tmp}.a{i};")
+                    self.declare_var(nm, et, "own")
+                return
             value_expr = self.gen_expr(node["init"])
             value_expr = self.cast(value_expr, node["init"].get("ty"), ty)
             ct = self.b.c_type(ty)
@@ -1872,6 +1921,16 @@ class _FnGen:
         fn_ptr = f"({ret} (*)({sig_params}))lambda_{site_id}"
         return (f"({self.b.c_type(fn_ty)})"
                 f"{{{ctx_expr}, {fn_ptr}}}")
+
+    def gen_tuple(self, node):
+        ty = node["ty"]
+        elem_tys = ty[1]
+        parts = []
+        for i, el in enumerate(node["elements"]):
+            value = self._seq_expr(el)
+            parts.append(self.cast(value, el.get("ty"), elem_tys[i]))
+        self.b._ensure_type(ty)
+        return f"({self.b.c_type(ty)}){{{', '.join(parts)}}}"
 
     def gen_list(self, node):
         elem_ty = node.get("elem_ty")
@@ -2604,13 +2663,17 @@ class _FnGen:
             return f"{enum_name}_{variant}"
         recv_node = node["receiver"]
         ty = node.get("ty")
-        # ref struct param: arrow access
+        recv_ty = recv_node.get("ty")
+        fname = f"a{node['name']}" if recv_ty is not None \
+            and recv_ty[0] == "tuple" else node["name"]
+        # ref struct/tuple param: arrow access
         if recv_node["kind"] == "name":
             found = self.lookup_var(recv_node["name"])
-            if found is not None and found[1] == "ref" and found[0][0] == "named":
-                return f"v_{recv_node['name']}->{node['name']}"
+            if found is not None and found[1] == "ref" \
+                    and found[0][0] in ("named", "tuple"):
+                return f"v_{recv_node['name']}->{fname}"
         recv = self.gen_expr(recv_node)
-        return f"({recv}).{node['name']}"
+        return f"({recv}).{fname}"
 
     def gen_index(self, node):
         cont_ty = node["container"].get("ty")

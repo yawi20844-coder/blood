@@ -291,9 +291,17 @@ class Parser:
             return ("fn", tuple(params), ret)
         if tok.type == "OP" and tok.value == "(":
             self.advance()
-            inner = self.parse_type()
+            elems = [self.parse_type()]
+            had_comma = False
+            while self.match(","):
+                had_comma = True
+                if self.at(")"):
+                    break
+                elems.append(self.parse_type())
             self.expect(")")
-            return inner
+            if not had_comma:
+                return elems[0]
+            return ("tuple", tuple(elems))
         if tok.type == "IDENT":
             name = self.advance().value
             if name == "Option":
@@ -341,14 +349,31 @@ class Parser:
         if value == "let":
             self.advance()
             mutable = self.match("mut")
-            name = self.expect_ident("variable name")
+            names = None
+            if self.at("("):
+                self.advance()
+                got = []
+                had_comma = False
+                while not self.at(")"):
+                    got.append(self.expect_ident("variable name").value)
+                    if not self.match(","):
+                        break
+                    had_comma = True
+                self.expect(")")
+                if not got:
+                    self.error("expected a variable name after `let`", tok)
+                if had_comma:
+                    names = got
+                name = got[0]
+            else:
+                name = self.expect_ident("variable name").value
             ty = None
             if self.match(":"):
                 ty = self.parse_type()
             self.expect("=")
             init = self.parse_expr()
-            return self._node("let", tok, name=name.value, mutable=mutable,
-                              ann_ty=ty, init=init)
+            return self._node("let", tok, name=name, mutable=mutable,
+                              ann_ty=ty, init=init, names=names)
 
         if value == "return":
             self.advance()
@@ -478,9 +503,9 @@ class Parser:
                 index = self.parse_expr()
                 self.expect("]")
                 node = self._node("index", tok, container=node, index=index)
-            elif tok.value == "." and self.peek(1).type == "IDENT":
+            elif tok.value == "." and self.peek(1).type in ("IDENT", "INT"):
                 self.advance()
-                name = self.expect_ident("field or method name")
+                name = self.advance()  # IDENT (field/method) or INT (tuple index)
                 if self.at("("):
                     args = self.parse_args()
                     node = self._node("method", tok, receiver=node,
@@ -545,11 +570,16 @@ class Parser:
             if self.match(")"):
                 return self._node("unit", tok)
             first = self.parse_expr()
-            if self.match(","):
-                # Tuples are not in v0.1; `(a, b)` is a parse error.
-                self.error("tuples are not part of DEVX v0.1 (use a struct)", tok)
+            if not self.at(","):
+                self.expect(")")
+                return first
+            elems = [first]
+            while self.match(","):
+                if self.at(")"):
+                    break
+                elems.append(self.parse_expr())
             self.expect(")")
-            return first
+            return self._node("tuple", tok, elements=elems)
 
         if value == "[":
             self.advance()

@@ -66,7 +66,16 @@ fn Point.scale(mut ref p: Point, k: f64) -> void { p.x = p.x * k }
 
 Basic: `void`, `bool`, `i64`, `f64`, `str`. Composite: `[T]`
 (list), `Option<T>`, `Result<T, E>`, named struct/enum types,
-`fn(A, B) -> R` (function types; see §12 for closures).
+`fn(A, B) -> R` (function types; see §12), and tuples
+`(A, B, ...)` (below).
+
+Tuples (v0.4): fixed-arity heterogeneous aggregates. Literals
+`(1, "x")`, 1-tuples `(x,)`, indexes `t.0`, flat destructuring
+`let (a, b) = t`. Elements are immutable (assigning to `t.0` is
+an error; build a new tuple instead) and a tuple is `Copy` iff
+every element is. Limitations: no nested destructuring (bind
+the tuple, then destructure it in a second `let`) and no tuple
+patterns in `match` yet.
 
 Rules:
 
