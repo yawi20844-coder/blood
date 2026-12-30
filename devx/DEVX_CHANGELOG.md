@@ -1,5 +1,28 @@
 # DEVX Changelog
 
+## 0.3.0 — 2026-12-30 (closures + string builder)
+
+- Language: first-class function values. Lambdas
+  (`fn(x: T) -> R => expr` and block bodies) with by-value
+  snapshot captures, identical on both backends: written captures
+  require `let mut` and persist per closure; non-`Copy` captures
+  move; unannotated parameters infer from expected fn types
+  (higher-order args, `Option.map`). Named functions as values,
+  fn-typed struct fields callable via `obj.field(args)`.
+  `stdlib/fnx.devx` (map/filter/fold/repeat over `[i64]`),
+  `examples/closures.devx`.
+- Strings: `str_join([str]) -> str` builtin, linear-time on both
+  backends; `stdlib/strb.devx` `Builder` for accumulation;
+  `strx` join/reverse/pad rewritten on the linear primitives.
+  Measured (bench/compare_all.py, outputs verified): devx native
+  strbuild 0.5055 s → 0.0021 s — the old number was dominated by
+  `s[j]` codepoint scans, not concatenation (probes decompose
+  builder 0.0014 s / `s = s + x` loop 0.056 s / index-walk
+  0.44 s; details in DEVX_BENCHMARKS.md).
+- Fix: user functions shadow builtins identically on both
+  backends (the interpreter previously let the builtin win).
+- Tests: 76 → 106 (22 closure + 8 string-builder tests).
+
 ## 0.2.0 — 2026-12-30 (ecosystem layer)
 
 Built on 0.1.0 (below); the ecosystem the user asked for, measured

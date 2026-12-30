@@ -125,15 +125,15 @@ devx/
 
 v0.1.0 (2026-12-30) completed the audit, language foundations, and
 a working dual-backend compiler (Phases 0–2). v0.2.0 (same day) adds
-the ecosystem layer: assertions, a five-module in-language stdlib,
+the ecosystem layer: assertions, a seven-module in-language stdlib,
 `--trace`/breakpoint debugging, `devx-test`, `devx-lint`, `devx-doc`,
 the `devx-lsp` language server, and an offline package registry —
-76 automated tests, with the ecosystem demo byte-identical across
+106 automated tests, with the ecosystem demo byte-identical across
 backends. It remains a bootstrap —
 the compiler itself is Python, the production backend targets C
-until LLVM is available (Phase 5), and closures/async/GPU/
-incremental compilation are designed but not yet implemented
-(Phases 3–7). Self-hosting is the Phase-8 goal; DEVX does not
+until LLVM is available (Phase 5), and async/GPU/incremental
+compilation are designed but not yet implemented (Phases 3–7;
+closures and the linear-time string builder landed in 0.3.0). Self-hosting is the Phase-8 goal; DEVX does not
 claim it today. See [`DEVX_STATUS.md`](DEVX_STATUS.md).
 
 Upstream Blood is MIT-licensed (© 2026 Anomaly) and lives,

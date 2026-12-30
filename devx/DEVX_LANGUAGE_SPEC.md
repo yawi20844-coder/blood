@@ -66,8 +66,7 @@ fn Point.scale(mut ref p: Point, k: f64) -> void { p.x = p.x * k }
 
 Basic: `void`, `bool`, `i64`, `f64`, `str`. Composite: `[T]`
 (list), `Option<T>`, `Result<T, E>`, named struct/enum types,
-`fn(A, B) -> R` (named-function types; closures with captures are
-**[Phase 2]**).
+`fn(A, B) -> R` (function types; see §12 for closures).
 
 Rules:
 
@@ -178,11 +177,20 @@ Lists are homogeneous `[T]`. Methods: `len()`, `push(v)` (mut),
 Unicode; the C backend's are ASCII-only. Conformance tests use
 ASCII. String `len`/indexing/slicing are codepoint-correct in both.
 
+Accumulating with `s = s + piece` is quadratic in copied bytes
+(strings are immutable; every `+` copies both operands). Use the
+stdlib `Builder` (`std.strb`: `Builder.new()`, `push_str(s)`,
+`len()`, `to_string()`) or `str_join` (§9) for linear-time
+assembly, and prefer `chars()` iteration over `s[j]` walks:
+codepoint indexing scans from the string start, so repeated
+`s[j]` access is quadratic.
+
 ## 8. Option and Result
 
 `Option<T>`: `Some(v)`, `None`; methods `is_some()`, `is_none()`,
 `unwrap_or(d)`, `unwrap()` (clean error on `None`), `map(f)` where
-`f` is a named function value.
+`f` is any function value — named function or lambda (§12); an
+unannotated lambda parameter infers from the element type.
 `Result<T, E>`: `Ok(v)`, `Err(e)`; methods `is_ok()`, `is_err()`,
 `unwrap_or(d)`, `unwrap()` (clean error on `Err`).
 Constructors need a known expected type (annotation, parameter,
@@ -203,6 +211,10 @@ Assertions (both backends): `assert(cond[, message])`,
 `assert_eq(a, b)`, `assert_ne(a, b)` — on failure they print the
 values and the source location to stderr and exit with code 1.
 `assert_eq`/`assert_ne` require equal types (or both numeric).
+`str_join(parts) -> str` joins a `[str]` in linear time on both
+backends (the string-builder primitive, §7). A user-defined
+function with the same name as a builtin shadows it, identically
+on both backends.
 
 There is deliberately no shell execution. A program's capabilities
 are exactly: stdout/stdin, files named explicitly, environment
@@ -261,9 +273,42 @@ packages = ["somelib"]        # vendored by devx-pkg (local only in v0.1)
   open/change, hover, completion, definition. Open documents are
   checked together as one program.
 
-## 12. Designed but not implemented (roadmap markers)
+## 12. Closures and function values
 
-Closures with captures, tuples, traits/interfaces, generic
+`fn(A, B) -> R` is a first-class type. Values are named functions
+and lambdas:
+
+* Expression body: `fn(x: i64) -> i64 => x + 1`
+* Block body: `fn(x: i64) -> i64 { x + 1 }` (tail expression or
+  `return`)
+
+Lambda parameter types may be omitted when an expected function
+type is known (higher-order argument, `Option.map`, annotated
+binding); the return type may be omitted for expression bodies.
+Parameters may be `mut`; `ref`/`mut ref` parameters and defaults
+are not allowed on lambdas.
+
+**Captures are by-value snapshots** taken when the lambda is
+created: later writes to a captured outer variable do not affect
+existing closures. A capture written through the closure
+(assignment, field/index write, or mutating method call) must
+come from a `let mut` outer binding, and its writes persist
+across calls of that closure (counter factories). Capturing a
+non-`Copy` value (everything except `bool`/`i64`/`f64`) moves it
+out of the enclosing scope. Inner shadow bindings are not
+captures, and loop iterations capture per-iteration snapshots.
+
+Named functions can be used as values wherever a fn type is
+expected, and fn values can be stored in structs/lists, returned,
+and called through variables or struct fields (`g.greet(x)`).
+`stdlib/fnx.devx` provides `map_i64`/`filter_i64`/`fold_i64`/
+`repeat_apply` over `[i64]`. Recursive lambdas are not supported
+(a `let` binding is not in scope inside its own initializer); use
+a named function.
+
+## 13. Designed but not implemented (roadmap markers)
+
+Tuples, traits/interfaces, generic
 structs, modules with namespaces and imports, async/await and
 structured concurrency, atomics/channels, SIMD intrinsics, GPU
 kernels (CUDA/Vulkan/WebGPU/SPIR-V), reflection, refinement/

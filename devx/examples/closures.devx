@@ -1,0 +1,59 @@
+module main
+// closures.devx — lambdas, captures, higher-order functions.
+// Run: devxc run examples/closures.devx stdlib/fnx.devx
+// (identical output on the native backend: devxc build ... -o prog)
+
+fn inc(x: i64) -> i64 {
+    x + 1
+}
+
+// A counter factory: the returned closure owns a private `n` cell
+// captured by value; writes through the closure persist across calls.
+fn make_counter(start: i64) -> fn() -> i64 {
+    let mut n = start
+    fn() -> i64 {
+        n += 1
+        n
+    }
+}
+
+fn main() -> void {
+    // Independent captured cells per make_counter call.
+    let c1 = make_counter(10)
+    let c2 = make_counter(100)
+    print(c1()) // 11
+    print(c1()) // 12
+    print(c2()) // 101
+
+    // Capture is a snapshot: later writes to the outer variable do
+    // not affect an already-created closure.
+    let mut factor = 2
+    let scale = fn(x: i64) -> i64 => x * factor
+    factor = 10
+    print(scale(5)) // 10, using the snapshot factor = 2
+
+    // Higher-order stdlib: named functions and lambdas are both
+    // fn values; lambda parameter types can be inferred from the
+    // expected fn type.
+    let xs = [1, 2, 3, 4]
+    print(map_i64(xs.clone(), inc))                          // [2, 3, 4, 5]
+    print(filter_i64(xs.clone(), fn(x) => x % 2 == 0))       // [2, 4]
+    print(fold_i64(xs, 0, fn(acc, x) => acc + x))            // 10
+
+    // Immediate invocation of a parenthesized lambda.
+    print((fn(x: i64) -> i64 => x * x)(9))                   // 81
+
+    // Option.map with a capturing lambda (factor is 10 by now).
+    let opt = Option.Some(3)
+    print(opt.map(fn(v) => v + factor))                      // Some(13)
+
+    // Per-iteration captures in a list of closures.
+    let mut fns: [fn() -> i64] = []
+    for i in 0..3 {
+        let base = i * 100
+        fns.push(fn() -> i64 => base + i)
+    }
+    print(fns[0]() + fns[1]() * 10 + fns[2]() * 100)         // 21210
+
+    print("closures ok")
+}

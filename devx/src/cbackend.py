@@ -439,6 +439,8 @@ class CBackend:
         self.param_types = set()      # parametric type tuples needed
         self.named_needed = set()     # named types reachable
         self.fn_types = set()         # ('fn', ...) typedefs needed
+        self.lambda_sites = []        # closure sites: dicts from _collect_lambda_sites
+        self.thunks = {}              # (c_name, sig mangle) -> thunk info
         self._register_stack = []
 
     # ------------------------------------------------------------------
@@ -466,10 +468,13 @@ class CBackend:
             for t in param_tys:
                 self._ensure_type(t)
             self._ensure_type(ret)
+        self._collect_lambda_sites(programs)
         lines = []
         lines.append(RUNTIME_PRELUDE)
-        lines.extend(self._emit_type_definitions())
+        lines.extend(self._emit_fwd_typedefs())
         lines.extend(self._emit_fn_typedefs())
+        lines.extend(self._emit_type_definitions())
+        lines.extend(self._emit_clos_typedefs())
         lines.extend(self._emit_type_helpers())
         lines.extend(self._emit_consts())
         lines.extend(self._emit_prototypes())
@@ -608,14 +613,19 @@ class CBackend:
             return deps
         return deps
 
-    def _emit_type_definitions(self):
+    def _emit_fwd_typedefs(self):
         lines = []
-        # Forward declarations.
         for name in sorted(self.named_needed):
             lines.append(f"typedef struct {name} {name};")
         for ty in sorted(self.param_types, key=lambda t: mangle(t)):
             base = self._param_base(ty)
             lines.append(f"typedef struct {base} {base};")
+        if lines:
+            lines.append("")
+        return lines
+
+    def _emit_type_definitions(self):
+        lines = []
         # Topo order over all definitions.
         all_types = list(self.param_types) + [named(n) for n in self.named_needed]
         order = []
@@ -696,14 +706,116 @@ class CBackend:
         return lines
 
     def _emit_fn_typedefs(self):
+        # Every DEVX fn value is a fat closure struct {ctx, fn}: named
+        # functions get ctx=NULL plus a generated thunk; lambdas point
+        # ctx at their capture struct. Calls go through .fn(.ctx, ...).
         lines = []
         for ty in sorted(self.fn_types, key=lambda t: mangle(t)):
             ret = self.c_type(ty[2])
-            params = ", ".join(self.c_type(p) for p in ty[1]) or "void"
-            lines.append(f"typedef {ret} (*DevxFn_{mangle(ty)})({params});")
+            params = ", ".join(["void *"] + [self.c_type(p) for p in ty[1]])
+            lines.append(
+                f"typedef struct {{ void *ctx; {ret} (*fn)({params}); }} "
+                f"DevxFn_{mangle(ty)};")
         if self.fn_types:
             lines.append("")
         return lines
+
+    def _emit_clos_typedefs(self):
+        lines = []
+        for sid, site in enumerate(self.lambda_sites):
+            caps = site["captures"]
+            if caps:
+                fields = "".join(
+                    f"    {self.c_type(c['ty'])} {c['name']};\n" for c in caps)
+            else:
+                fields = "    int64_t __unused;\n"
+            lines.append(f"struct DevxClos_{sid}_s {{\n{fields}}};")
+            lines.append(f"typedef struct DevxClos_{sid}_s *DevxClos_{sid};")
+        if lines:
+            lines.append("")
+        return lines
+
+    def _collect_lambda_sites(self, programs):
+        """Pre-pass over everything that will be generated: assign an id
+        to every lambda node (stamped as _site) and register a thunk for
+        every named function used as a value, so typedefs and prototypes
+        can be emitted before any function body is generated."""
+        seen = set()
+        fn_cnames = {c for c, _d, _p, _r in self._fn_list}
+
+        def register_thunk(c_name, sig_ty, devx_name):
+            key = (c_name, mangle(sig_ty))
+            if key in self.thunks:
+                return
+            base = f"devx_thunk_{c_name}__{mangle(sig_ty)}"
+            name = base
+            n = 2
+            taken = fn_cnames | {t["name"] for t in self.thunks.values()}
+            while name in taken:
+                name = f"{base}_{n}"
+                n += 1
+            self.thunks[key] = {"name": name, "sig": sig_ty,
+                                "target": c_name, "devx_name": devx_name}
+
+        def walk(v):
+            if isinstance(v, dict):
+                kind = v.get("kind")
+                if kind == "lambda":
+                    if id(v) not in seen:
+                        seen.add(id(v))
+                        v["_site"] = len(self.lambda_sites)
+                        self.lambda_sites.append({
+                            "node": v,
+                            "captures": v.get("captures") or [],
+                            "param_tys": v.get("param_tys") or [],
+                            "ret": v.get("ret_ty"),
+                        })
+                elif kind == "name":
+                    ty = v.get("ty")
+                    nm = v.get("name")
+                    if (isinstance(ty, tuple) and ty and ty[0] == "fn"
+                            and nm in self.fns
+                            and not self.fns[nm].get("type_params")):
+                        register_thunk(self._c_fn_name(nm), ty, nm)
+                for x in v.values():
+                    walk(x)
+            elif isinstance(v, (list, tuple)):
+                for x in v:
+                    walk(x)
+
+        for _c, decl, _pt, _r in self._fn_list:
+            walk(decl)
+        for prog in programs:
+            for decl in prog["decls"]:
+                if decl["kind"] == "const_decl":
+                    walk(decl.get("value"))
+        for spec in self.structs.values():
+            for f in spec["fields"]:
+                if f.get("default") is not None:
+                    walk(f["default"])
+
+    def _thunk_for(self, c_name, sig_ty):
+        info = self.thunks.get((c_name, mangle(sig_ty)))
+        if info is None:
+            raise DevxError(
+                "C backend: internal: function used as a value was not "
+                "pre-registered for a thunk")
+        return info["name"]
+
+    def _thunk_params(self, sig_ty):
+        parts = ["void *v___tctx"]
+        for i, t in enumerate(sig_ty[1]):
+            parts.append(self._param_decl_c(
+                {"name": f"__a{i}", "mode": "own"}, t))
+        return ", ".join(parts)
+
+    @staticmethod
+    def _cast_str(expr, from_ty, to_ty):
+        if to_ty == F64 and from_ty == I64:
+            return f"(double)({expr})"
+        if to_ty == I64 and from_ty == F64:
+            return f"(int64_t)({expr})"
+        return expr
 
     # ------------------------------------------------------------------
     # Per-type helpers: clone / eq / fmt / list ops / constructors
@@ -711,6 +823,8 @@ class CBackend:
     def _clone_expr(self, expr, ty):
         if ty in (I64, F64, BOOL, STR, VOID) or ty is None:
             return expr
+        if ty is not None and ty[0] == "fn":
+            return expr  # fat struct copy shares capture cells
         return f"devx_clone_{mangle(ty)}({expr})"
 
     def _eq_expr(self, a, b, ty):
@@ -718,6 +832,8 @@ class CBackend:
             return f"({a} == {b})"
         if ty == STR:
             return f"(strcmp({a}, {b}) == 0)"
+        if ty is not None and ty[0] == "fn":
+            return f"(({a}).fn == ({b}).fn && ({a}).ctx == ({b}).ctx)"
         return f"devx_eq_{mangle(ty)}({a}, {b})"
 
     def _fmt_expr(self, expr, ty):
@@ -729,6 +845,8 @@ class CBackend:
             return f"devx_fmt_f64({expr})"
         if ty == BOOL:
             return f"devx_fmt_bool({expr})"
+        if ty is not None and ty[0] == "fn":
+            return '"<fn>"'
         return f"devx_fmt_{mangle(ty)}({expr})"
 
     def _emit_type_helpers(self):
@@ -970,6 +1088,13 @@ class CBackend:
         L.append("    }")
         L.append("    return out;")
         L.append("}")
+        if ty == ("list", STR):
+            L.append(f"static char *devx_str_join({base} *xs) {{")
+            L.append("    DevxSB sb; devx_sb_init(&sb);")
+            L.append("    for (int64_t i = 0; i < xs->len; i++)")
+            L.append("        devx_sb_app(&sb, xs->data[i]);")
+            L.append("    return sb.buf;")
+            L.append("}")
         # sort comparator + sort (only for sortable element types)
         if ty[1] in (I64, F64, STR, BOOL):
             em = mangle(ty[1])
@@ -1061,6 +1186,19 @@ class CBackend:
             params = ", ".join(self._param_decl_c(p, t)
                                for p, t in zip(decl["params"], param_tys)) or "void"
             lines.append(f"static {ret_c} {c_name}({params});")
+        for _key, thunk in sorted(self.thunks.items()):
+            sig = thunk["sig"]
+            lines.append(f"static {self.c_type(sig[2])} {thunk['name']}"
+                         f"({self._thunk_params(sig)});")
+        for idx, site in enumerate(self.lambda_sites):
+            node = site["node"]
+            clos_param = {"name": f"__ctx{idx}", "mode": "own"}
+            params = ", ".join(
+                [self._param_decl_c(clos_param, ("named", f"DevxClos_{idx}"))]
+                + [self._param_decl_c(prm, t)
+                   for prm, t in zip(node["params"], site["param_tys"])])
+            lines.append(f"static {self.c_type(site['ret'])} lambda_{idx}"
+                         f"({params});")
         if lines:
             lines.append("")
         return lines
@@ -1070,6 +1208,34 @@ class CBackend:
         for c_name, decl, param_tys, ret in self._fn_list:
             gen = _FnGen(self, decl, param_tys, ret)
             lines.extend(gen.generate(c_name))
+        for _key, thunk in sorted(self.thunks.items()):
+            sig = thunk["sig"]
+            decl = self.fns[thunk["devx_name"]]
+            decl_tys = [prm["ty"] for prm in decl["params"]]
+            args = ", ".join(
+                self._cast_str(f"v___a{i}", sig[1][i], decl_tys[i])
+                for i in range(len(sig[1])))
+            lines.append(f"static {self.c_type(sig[2])} {thunk['name']}"
+                         f"({self._thunk_params(sig)}) {{")
+            lines.append(f"    return {thunk['target']}({args});")
+            lines.append("}")
+            lines.append("")
+        for idx, site in enumerate(self.lambda_sites):
+            node = site["node"]
+            pseudo = {
+                "name": f"lambda_{idx}",
+                "params": ([{"name": f"__ctx{idx}",
+                             "ty": ("named", f"DevxClos_{idx}"),
+                             "mode": "own", "mutable": False,
+                             "default": None}]
+                           + list(node["params"])),
+                "body": node["body"],
+                "body_is_expr": node["body_is_expr"],
+            }
+            ptys = [("named", f"DevxClos_{idx}")] + list(site["param_tys"])
+            gen = _FnGen(self, pseudo, ptys, site["ret"],
+                         captures=site["captures"], ctx_name=f"__ctx{idx}")
+            lines.extend(gen.generate(f"lambda_{idx}"))
         return lines
 
     def _emit_main_wrapper(self):
@@ -1118,8 +1284,11 @@ class _Buf:
 class _FnGen:
     """Per-function C code generation with a buffer stack."""
 
-    def __init__(self, backend, decl, param_tys, ret_ty):
+    def __init__(self, backend, decl, param_tys, ret_ty,
+                 captures=None, ctx_name=None):
         self.b = backend
+        self.captures = captures or []
+        self.ctx_name = ctx_name
         self.decl = decl
         self.param_tys = param_tys
         self.ret_ty = ret_ty
@@ -1177,6 +1346,8 @@ class _FnGen:
         for p, t in zip(decl["params"], self.param_tys):
             mode = "ref" if p["mode"] in ("ref", "mutref") else "own"
             self.declare_var(p["name"], t, mode)
+        for cap in self.captures:
+            self.declare_var(cap["name"], cap["ty"], "capture")
         if decl["body_is_expr"]:
             self.gen_expr_to(decl["body"], None, self.ret_ty, as_return=True)
         else:
@@ -1649,6 +1820,8 @@ class _FnGen:
         found = self.lookup_var(name)
         if found is not None:
             ty, mode = found
+            if mode == "capture":
+                return f"v_{self.ctx_name}->{name}"
             if mode == "ref" and ty[0] != "list":
                 return f"(*v_{name})"
             return f"v_{name}"
@@ -1658,6 +1831,10 @@ class _FnGen:
             decl = self.b.fns[name]
             if decl["type_params"]:
                 raise self.error(f"generic function {name!r} used as a value", node)
+            ty = node.get("ty")
+            if ty is not None and ty[0] == "fn":
+                thunk = self.b._thunk_for(self.b._c_fn_name(name), ty)
+                return f"({self.b.c_type(ty)}){{NULL, {thunk}}}"
             return self.b._c_fn_name(name)
         if name == "None":
             ty = node.get("ty")
@@ -1666,6 +1843,35 @@ class _FnGen:
                 return f"DevxOption_{mangle(ty)}_None()"
             return "0"
         raise self.error(f"unknown name {name!r} in C backend", node)
+
+    def gen_lambda(self, node):
+        site_id = node.get("_site")
+        if site_id is None:
+            raise self.error("lambda was not pre-registered in C backend "
+                             "(internal error)", node)
+        site = self.b.lambda_sites[site_id]
+        clos_ty = f"DevxClos_{site_id}"
+        if site["captures"]:
+            ptr = self.fresh("__clos")
+            self.emit(f"{clos_ty} {ptr} = ({clos_ty})malloc("
+                      f"sizeof(struct DevxClos_{site_id}_s));")
+            for cap in site["captures"]:
+                fake = {"kind": "name", "name": cap["name"],
+                        "ty": cap["ty"], "line": node.get("line"),
+                        "col": node.get("col"), "file": node.get("file")}
+                value = self.gen_expr(fake)
+                value = self.cast(value, cap["ty"], cap["ty"])
+                self.emit(f"{ptr}->{cap['name']} = {value};")
+            ctx_expr = ptr
+        else:
+            ctx_expr = "NULL"
+        fn_ty = node["ty"]
+        ret = self.b.c_type(fn_ty[2])
+        sig_params = ", ".join(["void *"] + [self.b.c_type(pt)
+                                             for pt in fn_ty[1]])
+        fn_ptr = f"({ret} (*)({sig_params}))lambda_{site_id}"
+        return (f"({self.b.c_type(fn_ty)})"
+                f"{{{ctx_expr}, {fn_ptr}}}")
 
     def gen_list(self, node):
         elem_ty = node.get("elem_ty")
@@ -1862,10 +2068,21 @@ class _FnGen:
         if resolved.get("kind") == "fn":
             c_name = self.b.instance_c_name(node)
             return self._gen_fn_call(node, c_name, args, node.get("param_tys"))
-        # fn-typed value call
+        # fn-typed value call: fat closure struct {ctx, fn}
+        func_ty = node["func"].get("ty")
+        if func_ty is None or func_ty[0] != "fn":
+            raise self.error("cannot call a non-function value in C backend",
+                             node)
         func_expr = self._seq_expr(node["func"])
-        arg_exprs = [self._seq_expr(a) for a in args]
-        return f"({func_expr})({', '.join(arg_exprs)})"
+        t_fn = self.fresh("__fnv")
+        self.emit(f"{self.b.c_type(func_ty)} {t_fn} = {func_expr};")
+        arg_exprs = []
+        for i, a in enumerate(args):
+            value = self._seq_expr(a)
+            pty = func_ty[1][i] if i < len(func_ty[1]) else a.get("ty")
+            arg_exprs.append(self.cast(value, a.get("ty"), pty))
+        call_args = ", ".join([f"{t_fn}.ctx"] + arg_exprs)
+        return f"{t_fn}.fn({call_args})"
 
     def _gen_fn_call(self, node, c_name, args, param_tys, receiver_expr=None,
                      receiver_param_ty=None):
@@ -1952,6 +2169,9 @@ class _FnGen:
             if a.get("ty") == STR:
                 return f"devx_str_len({value})"
             return f"(({value})->len)"
+        if name == "str_join":
+            value = self.gen_expr(args[0])
+            return f"devx_str_join({value})"
         if name == "str":
             a = args[0]
             value = self.gen_expr(a)
@@ -2075,6 +2295,22 @@ class _FnGen:
 
     def gen_method(self, node):
         resolved = node.get("resolved") or {}
+        if resolved.get("kind") == "fnvalue-field":
+            # Call a closure stored in a struct field, through a temp.
+            recv_ty = node["receiver"].get("ty")
+            recv_expr = self._seq_expr(node["receiver"])
+            func_ty = node.get("fn_ty")
+            t_fn = self.fresh("__fnv")
+            self.emit(f"{self.b.c_type(func_ty)} {t_fn} = "
+                      f"(DevxFn_{mangle(func_ty)}){{0}};")
+            self.emit(f"{t_fn} = ({recv_expr}).{node['name']};")
+            arg_exprs = []
+            for i, a in enumerate(node["args"]):
+                value = self._seq_expr(a)
+                pty = func_ty[1][i] if i < len(func_ty[1]) else a.get("ty")
+                arg_exprs.append(self.cast(value, a.get("ty"), pty))
+            call_args = ", ".join([f"{t_fn}.ctx"] + arg_exprs)
+            return f"{t_fn}.fn({call_args})"
         name = node["name"]
         args = node["args"]
         recv_node = node["receiver"]
@@ -2145,6 +2381,8 @@ class _FnGen:
         kind = node["kind"]
         if kind == "name":
             found = self.lookup_var(node["name"])
+            if found is not None and found[1] == "capture":
+                return f"&v_{self.ctx_name}->{node['name']}"
             if found is not None and found[1] == "ref":
                 return f"v_{node['name']}"
             return f"&v_{node['name']}"
@@ -2311,6 +2549,12 @@ class _FnGen:
             return f"{t}.val"
         if name == "map":
             fn_expr = self.gen_expr(args[0])
+            fn_ty = args[0].get("ty")
+            if fn_ty is None or fn_ty[0] != "fn":
+                raise self.error("Option.map argument is not a function "
+                                 "in C backend", node)
+            t_fn = self.fresh("__fnv")
+            self.emit(f"{self.b.c_type(fn_ty)} {t_fn} = {fn_expr};")
             ret_ty = node.get("ty")
             if not ret_ty or ret_ty[0] != "option":
                 raise self.error("Option.map result type unknown in C backend", node)
@@ -2318,7 +2562,7 @@ class _FnGen:
             rbase = f"DevxOption_{mangle(ret_ty)}"
             out = self.fresh("__map")
             self.emit(f"{rbase} {out};")
-            self.emit(f"if ({t}.some) {out} = {rbase}_Some(({fn_expr})({t}.val)); "
+            self.emit(f"if ({t}.some) {out} = {rbase}_Some({t_fn}.fn({t_fn}.ctx, {t}.val)); "
                       f"else {out} = {rbase}_None();")
             return out
         raise self.error(f"Option method `{name}` unsupported in C backend", node)
@@ -2418,6 +2662,8 @@ class _FnGen:
         kind = target["kind"]
         if kind == "name":
             found = self.lookup_var(target["name"])
+            if found is not None and found[1] == "capture":
+                return f"v_{self.ctx_name}->{target['name']}"
             if found is not None and found[1] == "ref" and found[0][0] != "list":
                 return f"(*v_{target['name']})"
             return f"v_{target['name']}"

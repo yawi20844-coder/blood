@@ -2,16 +2,16 @@ module std.strx
 // stdlib/strx.devx — string helpers built on the core str methods.
 // Include by listing the file: devxc run prog.devx stdlib/strx.devx
 
-/// Join a list of strings with a separator.
+/// Join a list of strings with a separator (linear time: one join).
 fn join_strs(xs: [str], sep: str) -> str {
-    let mut out = ""
+    let mut parts: [str] = []
     let mut first = true
     for x in xs {
-        if !first { out = out + sep }
+        if !first { parts.push(sep) }
         first = false
-        out = out + x
+        parts.push(x)
     }
-    out
+    str_join(parts)
 }
 
 /// Split text on spaces, dropping empty pieces (whitespace-ish split).
@@ -38,32 +38,28 @@ fn count_sub(text: str, sub: str) -> i64 {
     count
 }
 
-/// Reverse a string by codepoints.
+/// Reverse a string by codepoints (linear time: one join).
 fn reverse_str(s: str) -> str {
     let cs = s.chars()
-    let mut out = ""
+    let mut parts: [str] = []
     let mut i = cs.len() - 1
     while i >= 0 {
-        out = out + cs[i]
+        parts.push(cs[i])
         i = i - 1
     }
-    out
+    str_join(parts)
 }
 
 /// Pad on the left with spaces to the given codepoint width.
 fn pad_left(s: str, width: i64) -> str {
-    let mut out = s
-    while out.len() < width {
-        out = " " + out
-    }
-    out
+    let n = s.len()
+    if n >= width { return s }
+    " ".repeat(width - n) + s
 }
 
 /// Pad on the right with spaces to the given codepoint width.
 fn pad_right(s: str, width: i64) -> str {
-    let mut out = s
-    while out.len() < width {
-        out = out + " "
-    }
-    out
+    let n = s.len()
+    if n >= width { return s }
+    s + " ".repeat(width - n)
 }

@@ -34,7 +34,7 @@ BUILTIN_FNS = {
     "sqrt", "exp", "log", "sin", "cos", "tan", "floor", "ceil", "round",
     "input", "exit", "args", "env", "cwd", "read_text", "read_lines",
     "write_text", "exists", "list_dir", "json_parse", "json_stringify",
-    "assert", "assert_eq", "assert_ne",
+    "assert", "assert_eq", "assert_ne", "str_join",
 }
 
 LIST_METHODS = {
@@ -589,6 +589,9 @@ class Checker:
             if decl["type_params"]:
                 raise err(f"generic function {name!r} cannot be used as a value "
                           f"in v0.1 (call it with concrete arguments)", node)
+            if any(prm["mode"] in ("ref", "mutref") for prm in decl["params"]):
+                raise err(f"function {name!r} has `ref` parameters and cannot "
+                          f"be used as a value in v0.1 (call it directly)", node)
             params = tuple(substitute(p["ty"], self._ctx["subst"])
                            for p in decl["params"])
             ret = self.fn_returns.get(name)
@@ -1032,6 +1035,8 @@ class Checker:
             if info is not None:
                 fty = info.ty
                 if fty[0] == "fn":
+                    func["ty"] = fty
+                    node["param_tys"] = list(fty[1])
                     return self._call_fn_type(node, env, fty, args)
                 raise err(f"{fname!r} is not callable", node)
             if fname in self.fns:
@@ -1118,6 +1123,291 @@ class Checker:
                 self._mark_moved(arg, env)
         node["resolved"] = {"kind": "fnvalue"}
         return ret
+
+    def _lambda_captures(self, node, env):
+        """Free variables of the lambda body that resolve to enclosing
+        locals. Returns an ordered dict
+        name -> {"written": bool, "info": VarInfo}. Globals (fns, consts,
+        builtins, type names) and names bound inside the lambda are not
+        captures. The walk mirrors checker scoping (lets bind after their
+        initializer; blocks/for/match arms/lambda params introduce scopes)
+        and is conservative: anything plausibly resolving outside the
+        lambda becomes a capture."""
+        scopes = [set(prm["name"] for prm in node["params"])]
+        captures = {}
+
+        def bound(name):
+            return any(name in sc for sc in reversed(scopes))
+
+        def note_read(name):
+            if bound(name):
+                return
+            info = env.find(name)
+            if info is not None and name not in captures:
+                captures[name] = {"written": False, "info": info}
+
+        def note_write(name):
+            if bound(name):
+                return
+            info = env.find(name)
+            if info is not None:
+                rec = captures.setdefault(name,
+                                          {"written": False, "info": info})
+                rec["written"] = True
+
+        def pattern_bindings(pat, acc):
+            if isinstance(pat, dict):
+                if pat.get("kind") == "binding" and pat.get("name"):
+                    acc.append(pat["name"])
+                for v in pat.values():
+                    pattern_bindings(v, acc)
+            elif isinstance(pat, list):
+                for e in pat:
+                    pattern_bindings(e, acc)
+
+        def walk_any(v):
+            if isinstance(v, dict):
+                walk(v)
+            elif isinstance(v, (list, tuple)):
+                for e in v:
+                    walk_any(e)
+
+        def walk_block(blk):
+            scopes.append(set())
+            for stmt in (blk.get("body") or []) if isinstance(blk, dict) else []:
+                walk(stmt)
+            scopes.pop()
+
+        def root_name(expr):
+            while isinstance(expr, dict):
+                k = expr.get("kind")
+                if k == "name":
+                    return expr.get("name")
+                if k == "field" or k == "method":
+                    expr = expr.get("receiver")
+                elif k == "index":
+                    expr = expr.get("container")
+                else:
+                    return None
+            return None
+
+        def method_mutates_root(recv, mname):
+            """(mutates, root) if calling `mname` on `recv` mutates
+            through a captured root variable. The receiver must be pure
+            navigation (fields/indexes) from a name; the final type is
+            resolved along the chain (list MUTATING_METHODS or a struct
+            `mut ref` receiver method)."""
+            steps = []
+            cur = recv
+            rname = None
+            while isinstance(cur, dict):
+                k = cur.get("kind")
+                if k == "name":
+                    rname = cur.get("name")
+                    break
+                if k in ("field", "index"):
+                    steps.append(cur)
+                    cur = cur.get("receiver") if k == "field" \
+                        else cur.get("container")
+                    continue
+                return False, None
+            if rname is None or bound(rname):
+                return False, None
+            info = env.find(rname)
+            if info is None:
+                return False, None
+            ty = info.ty
+            for st in reversed(steps):
+                if st.get("kind") == "field" and ty is not None \
+                        and ty[0] == "named" and ty[1] in self.structs:
+                    fty = None
+                    for f in self.structs[ty[1]]["fields"]:
+                        if f["name"] == st.get("name"):
+                            fty = f["ty"]
+                            break
+                    if fty is None:
+                        return False, rname
+                    ty = fty
+                elif st.get("kind") == "index" and ty is not None \
+                        and ty[0] == "list":
+                    ty = ty[1]
+                else:
+                    return False, rname
+            if ty is not None and ty[0] == "list":
+                return mname in MUTATING_METHODS, rname
+            if ty is not None and ty[0] == "named":
+                decl = self.fns.get(f"{ty[1]}.{mname}")
+                if decl and decl.get("params"):
+                    return decl["params"][0].get("mode") == "mutref", rname
+            return False, rname
+
+        def walk(node):
+            if not isinstance(node, dict):
+                return
+            kind = node.get("kind")
+            if kind == "name":
+                note_read(node.get("name"))
+                return
+            if kind == "assign":
+                target = node.get("target") or {}
+                tk = target.get("kind")
+                if tk == "name":
+                    note_write(target.get("name"))
+                elif tk == "field":
+                    rname = root_name(target)
+                    if rname is not None:
+                        note_write(rname)
+                    walk(target.get("receiver"))
+                elif tk == "index":
+                    rname = root_name(target)
+                    if rname is not None:
+                        note_write(rname)
+                    else:
+                        walk(target.get("container"))
+                    walk(target.get("index"))
+                walk(node.get("value"))
+                return
+            if kind == "method":
+                mutates, rname = method_mutates_root(node.get("receiver"),
+                                                     node.get("name"))
+                if mutates and rname is not None:
+                    note_write(rname)
+                walk(node.get("receiver"))
+                for a in node.get("args") or []:
+                    walk(a)
+                return
+            if kind == "let":
+                walk(node.get("init"))
+                if node.get("name"):
+                    scopes[-1].add(node["name"])
+                return
+            if kind == "for":
+                walk(node.get("iterable"))
+                scopes.append({node.get("var")})
+                walk_block(node.get("body"))
+                scopes.pop()
+                return
+            if kind == "block":
+                walk_block(node)
+                return
+            if kind == "lambda":
+                scopes.append(set(prm["name"] for prm in node.get("params", [])))
+                walk(node.get("body"))
+                scopes.pop()
+                return
+            if kind == "match":
+                walk(node.get("scrutinee"))
+                for arm in node.get("arms") or []:
+                    binds = []
+                    pattern_bindings(arm.get("pattern"), binds)
+                    scopes.append(set(binds))
+                    walk(arm.get("guard"))
+                    walk(arm.get("value"))
+                    scopes.pop()
+                return
+            if kind in ("exprstmt", "return", "break", "continue"):
+                walk(node.get("value"))
+                return
+            # if/while/loop and everything else: walk children generically.
+            for key, v in node.items():
+                if key == "resolved":
+                    continue
+                walk_any(v)
+
+        walk(node.get("body"))
+        return captures
+
+    def _expr_lambda(self, node, env, expected):
+        params = node["params"]
+        exp_params = exp_ret = None
+        if expected is not None and expected[0] == "fn":
+            if len(expected[1]) != len(params):
+                raise err(f"lambda has {len(params)} parameter(s) but the "
+                          f"expected function type has {len(expected[1])}",
+                          node)
+            exp_params, exp_ret = expected[1], expected[2]
+        subst = self._ctx["subst"]
+        type_params = tuple(self._ctx["type_params"])
+        param_tys = []
+        for i, prm in enumerate(params):
+            if prm["mode"] != "own":
+                raise err("lambda parameters cannot use `ref`/`mut ref` in "
+                          "v0.1 (capture the variable instead)", node)
+            if prm["default"] is not None:
+                raise err("lambda parameters cannot have defaults in v0.1",
+                          node)
+            if prm["ty"] is not None:
+                self._validate_type_refs(prm["ty"], node, type_params)
+                param_tys.append(substitute(prm["ty"], subst))
+            elif exp_params is not None:
+                param_tys.append(exp_params[i])
+            else:
+                raise err(f"lambda parameter {prm['name']!r} needs a type "
+                          f"annotation (or an expected fn type)", node)
+        if node.get("return_type") is not None:
+            self._validate_type_refs(node["return_type"], node, type_params)
+            ret_expected = substitute(node["return_type"], subst)
+        else:
+            ret_expected = exp_ret
+        captures = self._lambda_captures(node, env)
+        for cname, rec in captures.items():
+            if rec["written"] and not rec["info"].mutable:
+                raise err(f"cannot assign to captured variable {cname!r} "
+                          f"through a closure: captures are by value; "
+                          f"declare the outer variable with `let mut`", node)
+        lam_env = env.child()
+        for prm, pty in zip(params, param_tys):
+            self._declare(lam_env, prm["name"], pty, prm["mutable"], node)
+        for cname, rec in captures.items():
+            lam_env.vars[cname] = VarInfo(rec["info"].ty,
+                                          mutable=rec["written"])
+        ctx = {"name": "<lambda>", "expected_return": ret_expected,
+               "inferred": None, "subst": dict(subst),
+               "type_params": list(self._ctx["type_params"]),
+               "loop_stack": [],
+               "authoritative": self._ctx.get("authoritative", True)}
+        prev, self._ctx = self._ctx, ctx
+        try:
+            if node["body_is_expr"]:
+                body_ty = self.check_expr(node["body"], lam_env,
+                                          expected=ret_expected)
+                self._merge_return(body_ty, node["body"])
+            else:
+                body_ty = self.check_block(node["body"], lam_env,
+                                           expected=ret_expected)
+                if body_ty != VOID:
+                    self._merge_return(body_ty, node["body"])
+        finally:
+            self._ctx = prev
+        result = ret_expected if ret_expected is not None else ctx["inferred"]
+        if result is None or result == UNKNOWN:
+            # An UNKNOWN expected return (seeded by e.g. Option.map) must
+            # not poison the lambda type: fall back to inference.
+            if node["body_is_expr"]:
+                result = body_ty
+            elif ctx["inferred"] is not None and ctx["inferred"] != UNKNOWN:
+                result = ctx["inferred"]
+            else:
+                raise err("lambda needs a `-> T` return annotation (a block "
+                          "body's type cannot be inferred here)", node)
+        if ret_expected not in (None, VOID, UNKNOWN):
+            tail_ok = (body_ty != VOID
+                       and (body_ty == ret_expected
+                            or promote(body_ty, ret_expected) == ret_expected
+                            or body_ty == UNKNOWN))
+            if not tail_ok and not self._fn_definitely_returns(node):
+                raise err("lambda may finish without returning a "
+                          f"{type_str(ret_expected)}", node)
+        # Non-Copy captures move out of the enclosing scope.
+        for rec in captures.values():
+            if not is_copy(rec["info"].ty):
+                rec["info"].moved = True
+        node["param_tys"] = param_tys
+        node["captures"] = [{"name": n, "ty": r["info"].ty,
+                             "written": r["written"]}
+                            for n, r in captures.items()]
+        node["ret_ty"] = result
+        return ("fn", tuple(param_tys), result)
 
     def _check_decl_call(self, node, env, decl, args, expected,
                          receiver_node=None, receiver_ty=None):
@@ -1233,6 +1523,22 @@ class Checker:
             full = f"{recv_ty[1]}.{name}"
             decl = self.fns.get(full)
             if decl is None:
+                # Calling a closure stored in a struct field: `g.greet(x)`.
+                fields = {f["name"]: f["ty"]
+                          for f in self.structs[recv_ty[1]]["fields"]}
+                fty = fields.get(name)
+                if fty is not None and fty[0] == "fn":
+                    if len(args) != len(fty[1]):
+                        raise err(f"field {name!r} expects {len(fty[1])} "
+                                  f"argument(s), got {len(args)}", node)
+                    for arg, pty in zip(args, fty[1]):
+                        actual = self.check_expr(arg, env, expected=pty)
+                        self._expect(arg, pty, actual)
+                        if arg["kind"] == "name" and not is_copy(pty):
+                            self._mark_moved(arg, env)
+                    node["resolved"] = {"kind": "fnvalue-field", "name": name}
+                    node["fn_ty"] = fty
+                    return fty[2]
                 raise err(f"{recv_ty[1]} has no method {name!r}", node)
             mode = decl["params"][0]["mode"] if decl["params"] else "own"
             if mode == "mutref":
@@ -1444,10 +1750,14 @@ class Checker:
             return elem
         if name == "map":
             self._arity(node, name, args, 1)
-            fty = self.check_expr(args[0], env)
+            # Seed the lambda-inference context with the element type so
+            # unannotated parameters can be inferred (result still open).
+            fty = self.check_expr(args[0], env,
+                                  expected=("fn", (elem,), UNKNOWN))
             if fty[0] != "fn" or len(fty[1]) != 1:
                 raise err("`map` expects a function of one argument", node)
-            self._expect(args[0], ("fn", (elem,), fty[2]), fty)
+            if args[0]["kind"] != "lambda":
+                self._expect(args[0], ("fn", (elem,), fty[2]), fty)
             node["resolved"] = {"kind": "method", "name": name}
             return option_of(fty[2])
         raise err(f"Option has no method {name!r} (methods: is_some, is_none, "
@@ -1677,6 +1987,12 @@ class Checker:
             if ty[0] == "list" or ty == STR or ty == ("json",) or ty == UNKNOWN:
                 return I64
             raise err(f"len() does not accept a {type_str(ty)}", args[0])
+        if name == "str_join":
+            # Linear-time join of fragments (the string-builder primitive):
+            # one allocation + one copy per fragment, vs `+` per append.
+            arity(1)
+            expect_arg(0, ("list", STR))
+            return STR
         if name == "str":
             arity(1)
             ty = check_arg(0)

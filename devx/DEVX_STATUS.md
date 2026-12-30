@@ -1,6 +1,6 @@
 # DEVX Status
 
-Last updated: 2026-12-30 (milestones: Phases 0–2 bootstrap + ecosystem layer v0.2.0).
+Last updated: 2026-12-30 (milestones: Phases 0–2 bootstrap + ecosystem layer v0.2.0 + closures/string builder v0.3.0).
 
 ## Phase status
 
@@ -12,7 +12,7 @@ Last updated: 2026-12-30 (milestones: Phases 0–2 bootstrap + ecosystem layer v
 | 3 Memory & safety | 🔨 In progress | ownership/immutability done; arena runtime pending |
 | 4 Performance | ⬜ Not started | bench harness exists; incremental/parallel pending |
 | 5 Production (LLVM) | ⛔ Blocked | no clang/llvm in sandbox |
-| 6 Ecosystem | 🔨 In progress | test/lint/doc/LSP/registry/debug + 5-module stdlib done (v0.2.0); closures/async/modules still pending (language gaps, §12 of spec) |
+| 6 Ecosystem | 🔨 In progress | test/lint/doc/LSP/registry/debug + 7-module stdlib done (v0.2.0); closures + string builder done (v0.3.0); async/modules still pending (§13 of spec) |
 | 7 Advanced computing | ⬜ Not started | async/GPU designed, not implemented |
 | 8 Self-hosting | ⬜ Not started | bootstrap is Python; port is staged work |
 | 9 Stabilization | ⬜ Not started | |
@@ -37,6 +37,20 @@ Last updated: 2026-12-30 (milestones: Phases 0–2 bootstrap + ecosystem layer v
   variance/stddev/min/max). Demo: `examples/ecosystem.devx`.
 * **Assertions**: `assert`/`assert_eq`/`assert_ne` builtins on both
   backends (failure prints values + location, exit 1).
+* **Closures (v0.3.0)**: lambdas with by-value snapshot captures on
+  both backends (parser → checker capture analysis → interpreter
+  closure cells → C fat-closure codegen: per-site capture structs,
+  thunks for named fns as values, fn-pointer cast discipline);
+  fn-typed struct fields callable via `obj.field(args)`;
+  `Option.map` lambdas; `stdlib/fnx.devx` higher-order helpers;
+  demo `examples/closures.devx`. 22 conformance/regression tests.
+* **String builder (v0.3.0)**: `str_join` builtin, linear-time on
+  both backends (C: `DevxSB` into one buffer; interpreter:
+  `"".join`); `stdlib/strb.devx` `Builder` (borrowed `to_string`,
+  append-after-join works); `strx` join/reverse/pad rewritten on
+  the linear primitives. Decomposition of the old 0.5055 s
+  strbuild number into builder/concat/indexing costs is recorded
+  in `DEVX_BENCHMARKS.md`.
 * **Debugging (dev backend)**: `devxc run --trace`, `--break <fn>`
   stdin debugger (`c`/`p <var>`/`q`).
 * **Language server**: `devx-lsp` — diagnostics on open/change
@@ -54,15 +68,17 @@ Last updated: 2026-12-30 (milestones: Phases 0–2 bootstrap + ecosystem layer v
   return `void`; `Type.new()` associated constructors on the C
   backend; C sibling-expression evaluation order (now sequenced
   left-to-right); empty-list element type not stamped (wrong C
-  list constructor emitted).
+  list constructor emitted); closure capture-write detection
+  missing mutating-method and field/index writes; interpreter
+  builtin shadowing a user function (backends disagreed).
 
 ## Verification (2026-12-30)
 
 | Suite | Result |
 |---|---|
-| `devx/tests` (checker, interpreter, C conformance, tools, LSP) | **76/76 pass** |
+| `devx/tests` (checker, interpreter, C conformance, tools, LSP) | **106/106 pass** |
 | `aegis/tests` (upstream-of-DEVX prototype, untouched) | 29/29 pass |
-| Native examples (7 programs incl. ecosystem+stdlib) | stdout byte-identical to interpreter |
+| Native examples (8 programs incl. ecosystem+stdlib, closures+fnx) | stdout byte-identical to interpreter |
 | Evaluation-order regressions (interp. parts, args, operands) | left-to-right on both backends (C temp-materialization fix) |
 | Native safety (div-zero, OOB, unwrap) | clean errors, exit 1 |
 
@@ -88,19 +104,23 @@ Run: `python3 -m unittest discover -s tests -t tests` inside `devx/`.
 9. `devx-lint` unused-function analysis is name-based (a same-named
    local can mask a truly unused function — false negative only);
    `devx-doc` signatures omit default values.
+10. String codepoint indexing `s[j]` scans from the string start
+    (O(j) per access), so index-walks are quadratic; accumulate
+    with `Builder` and walk with `chars()`. O(1) indexing needs
+    length-prefixed strings (future work).
 
 ## Next milestone (Phases 3+4; ecosystem follow-ups inline)
 
-Ecosystem follow-ups before/alongside Phase 3: closures still the
-largest language gap; native-backend debug info (dev-backend
-debugger only today); `devx-lsp` rename/rename-symbol and
+Ecosystem follow-ups before/alongside Phase 3: tuples and modules
+are the largest remaining language gaps; native-backend debug
+info (dev-backend debugger only today); `devx-lsp` rename/rename-symbol and
 multi-root workspaces.
 
 1. Arena/region allocation in the generated C runtime with
    ownership-driven freeing for lists/strings (keep leak-free
    correctness via conformance suite).
-2. Closures with captures (front-end + both backends) and
-   list patterns — the two largest Phase-2 language gaps.
+2. Tuples and list patterns — the largest remaining Phase-2
+   language gaps (closures landed in 0.3.0).
 3. Incremental `devxc check` cache (per-function, content-hashed)
    with measured speedup on the examples/project.
 4. Parser fuzzer harness with seed corpus from `examples/`.

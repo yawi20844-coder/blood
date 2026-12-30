@@ -1,0 +1,42 @@
+module fnx
+
+// Higher-order helpers over [i64] built on function-typed parameters.
+// Lambdas and named functions are both accepted (fn values).
+
+/// Returns a new list with `f` applied to every element.
+fn map_i64(xs: [i64], f: fn(i64) -> i64) -> [i64] {
+    let mut out: [i64] = []
+    for x in xs {
+        out.push(f(x))
+    }
+    out
+}
+
+/// Returns the elements for which `pred` returns true.
+fn filter_i64(xs: [i64], pred: fn(i64) -> bool) -> [i64] {
+    let mut out: [i64] = []
+    for x in xs {
+        if pred(x) {
+            out.push(x)
+        }
+    }
+    out
+}
+
+/// Left fold: `f(acc, x)` combined left-to-right over the list.
+fn fold_i64(xs: [i64], init: i64, f: fn(i64, i64) -> i64) -> i64 {
+    let mut acc = init
+    for x in xs {
+        acc = f(acc, x)
+    }
+    acc
+}
+
+/// Calls `f(x)` exactly `n` times, discarding the results.
+fn repeat_apply(f: fn(i64) -> i64, x: i64, n: i64) -> void {
+    let mut i: i64 = 0
+    while i < n {
+        f(x)
+        i += 1
+    }
+}

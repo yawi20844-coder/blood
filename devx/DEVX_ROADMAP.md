@@ -31,7 +31,7 @@ documentation alone. Current status is maintained in
 - [x] Prod backend: C emitter → native executables (`devxc build`).
 - [x] Backend conformance tests (stdout byte-identical, 6 programs).
 - [x] Executable output with runtime safety checks.
-- Not yet: LLVM backend (Phase 5), closures/tuples/list patterns.
+- Not yet: LLVM backend (Phase 5), tuples/list patterns (closures landed in 0.3.0).
 
 ## Phase 3 — Memory and safety (in progress, design complete)
 

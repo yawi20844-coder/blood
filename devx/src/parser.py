@@ -226,6 +226,50 @@ class Parser:
         self.expect(")")
         return params
 
+    def parse_lambda(self, tok):
+        """Anonymous function expression: `fn(x: T) -> R => expr` or
+        `fn(x: T) -> R { stmts }`. Parameter types may be omitted when an
+        expected fn type supplies them (e.g. as a call argument)."""
+        self.advance()  # consume `fn`
+        self.expect("(")
+        params = []
+        seen = set()
+        while not self.at(")"):
+            mutable = False
+            if self.at("mut"):
+                self.advance()
+                mutable = True
+            if self.peek().value in ("ref", "move"):
+                self.error("lambda parameters cannot use `ref`/`move` in v0.1 "
+                           "(capture the variable instead)", self.peek())
+            pname = self.expect_ident("parameter name")
+            if pname.value in seen:
+                self.error(f"duplicate parameter {pname.value!r}", pname)
+            seen.add(pname.value)
+            pty = None
+            if self.match(":"):
+                pty = self.parse_type()
+            if self.at("="):
+                self.error("lambda parameters cannot have defaults in v0.1",
+                           self.peek())
+            params.append({"name": pname.value, "ty": pty, "mode": "own",
+                           "mutable": mutable, "default": None})
+            if not self.match(","):
+                break
+        self.expect(")")
+        return_type = None
+        if self.match("->"):
+            return_type = self.parse_type()
+        if self.match("=>"):
+            body = self.parse_expr()
+            return self._node("lambda", tok, params=params,
+                              return_type=return_type, body=body,
+                              body_is_expr=True)
+        body = self.parse_block()
+        return self._node("lambda", tok, params=params,
+                          return_type=return_type, body=body,
+                          body_is_expr=False)
+
     def parse_type(self):
         tok = self.peek()
         if tok.type == "OP" and tok.value == "[":
@@ -336,7 +380,9 @@ class Parser:
             return self._node("for", tok, var=var.value, mutable=mutable,
                               iterable=iterable, body=body)
 
-        if value in ("fn", "type", "enum", "const", "module"):
+        if value == "fn" and self.peek(1).value == "(":
+            pass  # lambda expression statement, not a declaration
+        elif value in ("fn", "type", "enum", "const", "module"):
             self.error(f"'{value}' declarations are only allowed at the top level "
                        f"of a file (v0.1)", tok)
 
@@ -492,7 +538,7 @@ class Parser:
             body = self.parse_block()
             return self._node("loop", tok, body=body)
         if value == "fn":
-            self.error("lambdas arrive in Phase 2; pass a named function instead", tok)
+            return self.parse_lambda(tok)
 
         if value == "(":
             self.advance()

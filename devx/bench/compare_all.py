@@ -11,7 +11,7 @@ Workloads (identical algorithms; every program's output is verified
 identical across languages before any timing counts):
   fib        naive recursive fib(24) = 46368
   loopsum    sum 1..500000 = 125000250000
-  strbuild   append "xy" 10000 times by repeated concatenation
+  strbuild   append "xy" 10000 times (DEVX: stdlib Builder, linear-time join)
              (C uses a growable buffer — the idiomatic C approach;
              noted in DEVX_BENCHMARKS.md), then report length and
              count of 'x' characters.
@@ -176,13 +176,14 @@ print length($s), "\\n$xs\\n";
 module main
 
 fn main() -> void {
-    let mut s = ""
+    let mut b = Builder.new()
     for i in 0..10000 {
-        s = s + "xy"
+        b.push_str("xy")
     }
+    let s = b.to_string()
     let mut xs: i64 = 0
-    for j in 0..s.len() {
-        if s[j] == "x" {
+    for ch in s.chars() {
+        if ch == "x" {
             xs += 1
         }
     }
@@ -200,6 +201,12 @@ fn main() -> void { }
 
 # language -> (kind, runner-source-builder)
 # runners are functions of (workload) -> argv list to execute it
+def devx_srcs(work):
+    if work != "strbuild":
+        return [str(ROOT / "bench" / f"{work}.devx")]
+    return [str(TMP / "strbuild.devx"), str(ROOT / "stdlib" / "strb.devx")]
+
+
 def runners(work):
     return {
         "C": (["gcc", "-O2", str(TMP / f"{work}.c"), "-o", str(TMP / f"{work}_c")],
@@ -209,14 +216,12 @@ def runners(work):
         "Python": (None, [sys.executable, str(TMP / f"{work}.py")]),
         "JavaScript (Node)": (None, ["node", str(TMP / f"{work}.js")]),
         "Perl": (None, ["perl", str(TMP / f"{work}.pl")]),
-        "DEVX native": (["devxc", "build", str(ROOT / "bench" / f"{work}.devx")
-                         if work != "strbuild" else str(TMP / "strbuild.devx"),
+        "DEVX native": (["devxc", "build", *devx_srcs(work),
                          "-o", str(TMP / f"{work}_devx")],
                         [str(TMP / f"{work}_devx")]),
         "DEVX interpreter": (None,
                              [sys.executable, str(DEVXC), "run",
-                              str(ROOT / "bench" / f"{work}.devx")
-                              if work != "strbuild" else str(TMP / "strbuild.devx")]),
+                              *devx_srcs(work)]),
     }
 
 

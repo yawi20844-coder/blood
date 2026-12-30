@@ -67,6 +67,15 @@ class FnVal:
         self.decl = decl
 
 
+class ClosVal:
+    """A closure: a lambda node plus its captured bindings (snapshot env
+    whose parent is the global env). Capture cells persist across calls."""
+
+    def __init__(self, node, cap_env):
+        self.node = node
+        self.cap_env = cap_env
+
+
 class BuiltinVal:
     __slots__ = ("name", "func")
 
@@ -167,6 +176,8 @@ def devx_str(v):
         if v.args:
             return f"{label}({', '.join(devx_str(a) for a in v.args)})"
         return label
+    if isinstance(v, ClosVal):
+        return "<closure>"
     if isinstance(v, (FnVal, BuiltinVal)):
         return "<fn>"
     if isinstance(v, TypeVal):
@@ -692,6 +703,8 @@ class Interpreter:
         return self._call_value(func, args, node, env, func_node)
 
     def _call_value(self, func, args, node, env, func_node=None):
+        if isinstance(func, ClosVal):
+            return self._call_closure(func, args, node)
         if isinstance(func, FnVal):
             shared = self._shared_bindings(func.decl, args, node, env, func_node)
             return self.call_function(func.decl, args, node, shared_bindings=shared,
@@ -703,6 +716,52 @@ class Interpreter:
         if isinstance(func, TypeVal):
             raise self._err(f"type {func.name!r} is not callable", node)
         raise self._err(f"value of type {typename_of(func)} is not callable", node)
+
+    def eval_lambda(self, node, env):
+        cap_env = Env(self.global_env)
+        for cap in node.get("captures", []):
+            binding = env.find_binding(cap["name"])
+            if binding is None:
+                raise self._err(
+                    f"internal: capture {cap['name']!r} not found", node)
+            cap_env.declare(cap["name"], binding.value,
+                            mutable=cap["written"], ty=cap["ty"])
+        return ClosVal(node, cap_env)
+
+    def _call_closure(self, clos, args, node):
+        if self.call_depth >= MAX_CALL_DEPTH:
+            raise self._err(
+                "maximum call depth exceeded (possible infinite recursion)",
+                node)
+        lnode = clos.node
+        params = lnode["params"]
+        param_tys = lnode.get("param_tys") or [p["ty"] for p in params]
+        call_env = Env(clos.cap_env)
+        for i, prm in enumerate(params):
+            pty = param_tys[i]
+            call_env.declare(prm["name"], coerce(args[i], pty),
+                             mutable=bool(prm["mutable"]), ty=pty)
+        if self.trace:
+            shown = ", ".join(devx_str(a) for a in args)
+            sys.stderr.write("  " * self.call_depth
+                             + f"call <lambda>({shown})\n")
+            sys.stderr.flush()
+        self.call_depth += 1
+        try:
+            if lnode["body_is_expr"]:
+                result = self.eval(lnode["body"], call_env)
+            else:
+                try:
+                    result = self.exec_block(lnode["body"], call_env)
+                except ReturnSignal as r:
+                    result = r.value
+        finally:
+            self.call_depth -= 1
+        if self.trace:
+            sys.stderr.write("  " * self.call_depth
+                             + f"return <lambda> = {devx_str(result)}\n")
+            sys.stderr.flush()
+        return result
 
     def _shared_bindings(self, decl, args, node, env, func_node):
         """For `ref` parameters called with a plain variable, share the
@@ -812,6 +871,12 @@ class Interpreter:
             sys.stderr.flush()
 
     def eval_method(self, node, env):
+        resolved = node.get("resolved") or {}
+        if resolved.get("kind") == "fnvalue-field":
+            recv = self.eval(node["receiver"], env)
+            func = recv.fields[node["name"]]
+            cargs = [self.eval(a, env) for a in node["args"]]
+            return self._call_value(func, cargs, node, env, node)
         receiver = self.eval(node["receiver"], env)
         args = [self.eval(a, env) for a in node["args"]]
         name = node["name"]
@@ -1015,6 +1080,12 @@ class Interpreter:
             return _raise
 
         def reg(name, fn):
+            # A user function shadows a builtin of the same name (the
+            # checker resolves user fns first); only install the builtin
+            # when the name is still free.
+            existing = self.global_env.find_binding(name)
+            if existing is not None and isinstance(existing.value, FnVal):
+                return
             self.global_env.declare(name, BuiltinVal(name, fn), mutable=False)
 
         def b_print(interp, args, node):
@@ -1161,6 +1232,9 @@ class Interpreter:
         def b_json_stringify(interp, args, node):
             return json.dumps(interp._to_jsonable(args[0], node), ensure_ascii=False)
 
+        def b_str_join(interp, args, node):
+            return "".join(args[0])
+
         reg("print", b_print)
         reg("len", b_len)
         reg("str", b_str)
@@ -1189,6 +1263,7 @@ class Interpreter:
         reg("env", b_env)
         reg("args", b_args)
         reg("cwd", b_cwd)
+        reg("str_join", b_str_join)
         def b_assert(interp, args, node):
             if not args[0]:
                 msg = "assertion failed"

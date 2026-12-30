@@ -100,15 +100,15 @@ Same algorithms in every language; all outputs verified identical
 before timing counted. Medians: 5 runs (3 for the DEVX
 interpreter), wall-clock including process startup. Raw data:
 `bench/compare_results.json`. Toolchains run: gcc 12.2, g++ 12.2,
-Python 3.11.2, Node v22.22.3, Perl 5.36, DEVX 0.2.0. Toolchains
+Python 3.11.2, Node v22.22.3, Perl 5.36, DEVX 0.3.0. Toolchains
 absent (recorded, not estimated): Rust, Go, Blood (Clang 16+
 required), Zig, Swift, Java.
 
 | Workload | DEVX native | C | C++ | Python | Node (JS) | Perl | DEVX interp |
 |---|---|---|---|---|---|---|---|
-| fib(24) recursive | **0.00130 s** | 0.00138 s | 0.00133 s | 0.0177 s | 0.0389 s | 0.0245 s | 1.86 s |
-| loopsum 1..500k | 0.00193 s | 0.00123 s | 0.00179 s | 0.0474 s | 0.0400 s | 0.0146 s | 1.90 s |
-| strbuild (10k appends) | 0.5055 s | 0.00124 s | 0.00214 s | 0.0127 s | 0.0360 s | 0.00246 s | 0.1907 s |
+| fib(24) recursive | **0.00124 s** | 0.00124 s | 0.00129 s | 0.0166 s | 0.0316 s | 0.0238 s | 1.49 s |
+| loopsum 1..500k | 0.00138 s | 0.00110 s | 0.00113 s | 0.0474 s | 0.0330 s | 0.0143 s | 1.77 s |
+| strbuild (10k appends) | 0.00210 s | 0.00132 s | 0.00183 s | 0.0158 s | 0.0336 s | 0.00215 s | 0.206 s |
 
 Sub-10% differences are ties (shared sandbox CPU). Reading:
 
@@ -119,19 +119,23 @@ Sub-10% differences are ties (shared sandbox CPU). Reading:
 * **DEVX interpreter is ~1000× slower than its own native**
   binary and the slowest runtime here. It is a dev backend, not
   a selling point.
-* **String building is a measured DEVX weakness**: 0.51 s native
-  on strbuild — slower than its own interpreter (0.19 s) and
-  ~400× C. Root cause (verified in source): every `+` copies
-  both operands (`devx_str_cat` builds a fresh string per call)
-  and `strx.join_strs` concatenates repeatedly, so building is
-  O(n²) in copied bytes, plus leaked intermediates. The list +
-  `join_strs` variant measured the same ~0.5 s. Fix requires a
-  growable string builder in the runtime/stdlib (Phase 3/4);
-  until then, prefer lists and joins over long concat chains,
-  and expect large string assembly to be slow.
+* **String building fixed in 0.3.0; string indexing is the
+  remaining quadratic.** The pre-0.3.0 strbuild row (0.5055 s)
+  conflated two costs, now decomposed by probes (10k appends of
+  "xy", native): building via the stdlib `Builder` (fragment
+  list + one linear `str_join`) alone measured **0.0014 s ≈ C**;
+  accumulating with `s = s + piece` alone measured 0.056 s
+  (immutable-string semantics: every `+` copies both operands —
+  use `Builder`, as with Go's `strings.Builder`); and walking
+  the result via `s[j]` codepoint indexing alone measured
+  0.44 s, because `s[j]` scans from the string start (O(j) per
+  access — prefer `chars()` iteration, O(n) total; builder +
+  `chars()` walk = 0.0021 s, the table row above). Making
+  `s[j]` O(1) needs length-prefixed strings (future work).
 * C's strbuild used a growable doubling buffer (idiomatic C);
-  C++/Python/JS/Perl used `+=`. Timings for that row therefore
-  compare idioms, disclosed here rather than hidden.
+  C++/Python/JS/Perl used `+=`; DEVX used its stdlib `Builder`
+  plus a `chars()` walk. Timings for that row therefore compare
+  idioms, disclosed here rather than hidden.
 
 ### Startup (empty program, median of 7)
 

@@ -12,9 +12,10 @@ install:
 	./install.sh
 
 check:
-	@for f in examples/*.devx; do case $$f in *ecosystem.devx) continue ;; esac; ./devxc check $$f || exit 1; done
+	@for f in examples/*.devx; do case $$f in *ecosystem.devx|*closures.devx) continue ;; esac; ./devxc check $$f || exit 1; done
 	./devxc check examples/project/src/main.devx examples/project/src/util.devx stdlib/mathx.devx
-	./devxc check examples/ecosystem.devx stdlib/collections.devx stdlib/strx.devx stdlib/sortx.devx stdlib/stats.devx stdlib/mathx.devx
+	./devxc check examples/ecosystem.devx stdlib/collections.devx stdlib/strx.devx stdlib/sortx.devx stdlib/stats.devx stdlib/mathx.devx stdlib/fnx.devx stdlib/strb.devx
+	./devxc check examples/closures.devx stdlib/fnx.devx
 
 bench:
 	python3 bench/bench.py
