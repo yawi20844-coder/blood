@@ -162,3 +162,20 @@ These two rows are the honest core of DEVX's value proposition
 today: C-speed numeric code with compile-time ownership errors
 and clean runtime failures — balanced by the string-building
 weakness and interpreter speed above.
+
+### Arena runtime (v0.6.0, native peak RSS)
+
+Same program twice (3000 iterations of: build a 2000-char string
+by concatenation + a 3-element list, fold lengths into a scalar
+sink; identical output `6009000`): once with the churn inside a
+per-iteration `arena {}` block, once without (allocations leak
+for the process lifetime, the pre-0.6.0 policy). Peak RSS via
+`getrusage(RUSAGE_CHILDREN).ru_maxrss`, arena measured first:
+
+| Variant | Peak RSS |
+|---|---|
+| With `arena {}` (rewound per iteration) | 10,304 KiB (~10 MB) |
+| Without arena (leaked) | 842,044 KiB (~822 MB) |
+
+~82x less peak memory. The arena does not reduce *live* memory —
+it reclaims dead churn inside the block deterministically.

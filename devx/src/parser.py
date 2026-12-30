@@ -346,6 +346,11 @@ class Parser:
         tok = self.peek()
         value = tok.value if tok.type == "IDENT" else "" 
 
+        if value == "arena" and self.peek(1).value == "{":
+            self.advance()
+            body = self.parse_block()
+            return self._node("arena", tok, body=body)
+
         if value == "let":
             self.advance()
             mutable = self.match("mut")

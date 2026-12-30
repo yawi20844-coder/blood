@@ -1,0 +1,53 @@
+// Scoped arena blocks (DEVX 0.6.0) — Blood `std.arena` equivalent.
+// Allocations inside the block are rewound on exit; the checker
+// forbids escapes (return/break/continue across the boundary,
+// storing arena-local heap values outside, ref/mutref borrows of
+// arena locals). Copy scalars may be assigned out freely.
+
+fn word_stats(words: [str]) -> i64 {
+    let mut chars = 0
+    arena {
+        let joined = str_join(words)
+        chars = len(joined)
+    }
+    return chars
+}
+
+fn main() -> void {
+    // Scratch work stays inside; only the i64 result comes out.
+    print(word_stats(["alpha", "beta", "gamma"]))  // 14
+
+    arena {
+        let mut acc = ""
+        for s in ["x", "yy", "zzz"] {
+            acc = acc + s
+        }
+        print(acc)  // xyyzzz
+
+        arena {
+            let deep = [1, 2, 3]
+            print(deep[0] + deep[1] + deep[2])  // 6
+        }
+        print(len(acc))  // 6
+    }
+
+    // The arena rewinds every iteration: churn stays bounded.
+    let mut sink = 0
+    let mut i = 0
+    while i < 5 {
+        arena {
+            let mut s = ""
+            let mut j = 0
+            while j < 50 {
+                s = s + "0123456789"
+                j = j + 1
+            }
+            let v = len(s)
+            sink = sink + v
+        }
+        i = i + 1
+    }
+    print(sink)  // 2500
+
+    print("arena ok")
+}

@@ -311,6 +311,11 @@ class Interpreter:
             return UNIT
         if kind == "exprstmt":
             return self.eval(node["value"], env)
+        if kind == "arena":
+            # Interpreter memory is GC-managed; the checker enforces the
+            # same escape rules for both backends.
+            self.exec_block(node["body"], env)
+            return UNIT
         if kind == "return":
             value = self.eval(node["value"], env) if node["value"] is not None else UNIT
             raise ReturnSignal(value)

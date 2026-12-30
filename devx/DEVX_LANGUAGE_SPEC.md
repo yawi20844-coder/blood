@@ -116,6 +116,16 @@ DEVX is memory-safe without a garbage collector:
   in v0.1 — moves are whole-variable **[Phase 3 refines]**.
 * No `unsafe` blocks exist in v0.1 **[Phase 3]**; there are no
   pointers, no FFI, no `eval`, no shellable builtins.
+* **Arena regions (v0.6.0)**: `arena { ... }` is a statement whose
+  allocations live in a scoped region (native: mark/rewind bump
+  arena; interpreter: GC). Escape rules, enforced by the checker
+  identically on both backends: no `return`/`break`/`continue`
+  crossing the boundary; arena-local heap values may not be stored
+  into outer variables/containers nor passed as `ref`/`mut ref`
+  arguments; Copy-typed results may be assigned out freely. All
+  other native allocation also goes through the arena (freed
+  wholesale at exit). Per-value ownership-driven freeing remains
+  **[Phase 3]**.
 
 ## 5. Expressions and statements
 

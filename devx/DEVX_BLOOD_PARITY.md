@@ -26,7 +26,7 @@ toolchain (no clang/llvm in the sandbox; see `DEVX_ROADMAP.md` Phase 5)
 | Enums, `Option`, `Result`, exhaustive `match` + guards | ✅ v0.1 |
 | Immutability by default; `mut` opt-in | ✅ v0.1 |
 | Ownership: moves, `ref`/`mut ref` borrows, use-after-move errors | 🟨 whole-variable granularity; partial/borrow refinement is Phase 3 |
-| No GC, no lifetime parameters | 🟨 interpreter GC (Python); native leaks — arena runtime Phase 3 |
+| No GC, no lifetime parameters | 🟨 interpreter GC (Python); native bump arena (v0.6.0), per-value freeing Phase 3 |
 | Closures / first-class functions, captures | ✅ v0.3.0 |
 | Tuples `(A, B, ...)` | ✅ v0.4.0 |
 | Tuple patterns in `match` | ✅ v0.5.0 |
@@ -70,7 +70,7 @@ uuid, vec (+ vec_hof), worklist, ws.
 | collections (`vec`, `map`, `btree`, `set`…) | 🟨 `collections` (StrMap/IntSet only) |
 | sort/search (`sortx`) | 🟨 i64 sort + binary search |
 | higher-order (`hof_extra`, `iter`, `vec_hof`) | 🟨 `fnx` over `[i64]` |
-| arena (`std.arena`) | ⬜ Phase 3 — **next** |
+| arena (`std.arena`) | ✅ v0.6.0 scoped `arena {}` blocks (conservative no-escape v1) |
 | json (+ `json_derive`) | 🟨 interpreter-only builtins; native + derive ⬜ |
 | io/fs/path/process | ⬜ Phase 6 (caps-gated) |
 | bigint, bytes, bit ops, hash, rand, time, unicode, url, uuid, mime, compress, crypto, parse, iterators, simd, tasks… | ⬜ ported per-module as demand/roadmap dictates (see `DEVX_ROADMAP.md` Phase 6) |
@@ -112,7 +112,8 @@ versioned DEVX milestone with tests — not that parity exists today.
 Blood is 3.6M lines with a full-time team; DEVX reaches parity
 feature-by-feature in dependency order:
 
-1. **Phase 3 remainder:** arena runtime → `unsafe`/FFI design → `defer`
+1. **Phase 3 remainder:** ~~arena runtime~~ ✅ v0.6.0 → per-value
+   freeing → `unsafe`/FFI design → `defer`
 2. **Phase 6:** modules/namespaces · struct+range patterns · Map/Set ·
    JSON derive MVP · io/fs (caps) · property testing
 3. **Phase 4:** incremental check/test cache · fuzz harness
@@ -125,4 +126,5 @@ feature-by-feature in dependency order:
    a `blood` binary is available to run.
 
 Landed so far via this program: closures + string builder (v0.3.0),
-tuples (v0.4.0), tuple/list `match` patterns (v0.5.0).
+tuples (v0.4.0), tuple/list `match` patterns (v0.5.0), arena runtime
++ scoped `arena {}` blocks (v0.6.0).

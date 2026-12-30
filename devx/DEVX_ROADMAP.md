@@ -40,8 +40,11 @@ documentation alone. Current status is maintained in
 - [x] Ownership: move at boundaries, `ref`/`mut ref` borrows,
   use-after-move errors (whole-variable granularity).
 - [x] Immutability-by-default, exhaustive match, null-safety.
-- [ ] Partial/borrow tracking refinement; region/arena allocation
-      in the native runtime (replace leak-everything C runtime).
+- [x] Region/arena allocation in the native runtime (v0.6.0:
+      bump arena replaces leaking malloc; scoped `arena {}`
+      blocks with checker escape rules).
+- [ ] Partial/borrow tracking refinement; ownership-driven
+      per-value freeing on top of the arena.
 - [ ] `unsafe` blocks (explicit, auditable) + safe FFI design.
 - [ ] Resource management (`defer`-style / RAII types).
 

@@ -1,6 +1,6 @@
 # DEVX Status
 
-Last updated: 2026-12-30 (milestones: Phases 0–2 bootstrap + ecosystem layer v0.2.0 + closures/string builder v0.3.0 + tuples v0.4.0 + patterns v0.5.0).
+Last updated: 2026-12-30 (milestones: Phases 0–2 bootstrap + ecosystem layer v0.2.0 + closures/string builder v0.3.0 + tuples v0.4.0 + patterns v0.5.0 + arena v0.6.0).
 
 ## Phase status
 
@@ -9,7 +9,7 @@ Last updated: 2026-12-30 (milestones: Phases 0–2 bootstrap + ecosystem layer v
 | 0 Audit | ✅ Complete | `DEVX_ARCHITECTURE.md` §1; baseline Aegis 29/29 |
 | 1 Foundations | ✅ Complete | lexer/parser/checker; `DEVX_LANGUAGE_SPEC.md` |
 | 2 Working compiler | ✅ Complete (bootstrap scope) | interpreter + C backend; conformance suite |
-| 3 Memory & safety | 🔨 In progress | ownership/immutability done; arena runtime pending |
+| 3 Memory & safety | 🔨 In progress | ownership/immutability done; arena runtime + scoped `arena {}` blocks done (v0.6.0); partial/borrow refinement + unsafe/FFI pending |
 | 4 Performance | ⬜ Not started | bench harness exists; incremental/parallel pending |
 | 5 Production (LLVM) | ⛔ Blocked | no clang/llvm in sandbox |
 | 6 Ecosystem | 🔨 In progress | test/lint/doc/LSP/registry/debug + 7-module stdlib done (v0.2.0); closures + string builder + tuples + tuple/list patterns done (v0.3.0–0.5.0); async/modules still pending (§13 of spec); full backlog in `DEVX_BLOOD_PARITY.md` |
@@ -66,6 +66,12 @@ Last updated: 2026-12-30 (milestones: Phases 0–2 bootstrap + ecosystem layer v
   tuples and `[..rest]`. Fixes with regression tests: bare-ctor
   checker crash, `Option<tuple>` zero-init/type-order/result-eq
   native bugs. Demo: `examples/patterns.devx`.
+* **Arena (v0.6.0)**: bump-arena C runtime (all allocation routed
+  through it, wholesale free at exit) + scoped `arena {}` blocks
+  with checker-enforced no-escape rules on both backends. Measured
+  peak RSS on a churn loop: ~10 MB vs ~842 MB leaking. Fix with
+  regression test: plain-fn ref/mutref args passed by value in C
+  (segfault). Demo: `examples/arena.devx`.
 * **Debugging (dev backend)**: `devxc run --trace`, `--break <fn>`
   stdin debugger (`c`/`p <var>`/`q`).
 * **Language server**: `devx-lsp` — diagnostics on open/change
@@ -103,8 +109,9 @@ Run: `python3 -m unittest discover -s tests -t tests` inside `devx/`.
 
 ## Known problems (tracked, not hidden)
 
-1. Native backend leaks memory (no allocator ownership yet) —
-   Phase 3 arena/region work.
+1. Native backend has no per-value freeing yet: everything lives
+   in the bump arena until exit or an `arena {}` rewind (v0.6.0) —
+   Phase 3 per-value ownership freeing next.
 2. C backend string case mapping is ASCII-only (interpreter is
    Unicode-correct) — documented divergence.
 3. JSON builtins are interpreter-only; C backend rejects them at
@@ -128,6 +135,10 @@ Run: `python3 -m unittest discover -s tests -t tests` inside `devx/`.
 11. Tuples are immutable (v0.4.0): no element assignment and no
     nested let-destructuring (tuple/list `match` patterns landed
     in v0.5.0 and nest freely).
+12. Arena blocks (v0.6.0) are conservative: no escapes at all in
+    v1 — even `.clone()`d values made inside stay inside; only
+    Copy-typed results may be assigned out. Per-value freeing is
+    still future work (the arena rewinds whole regions).
 
 ## Next milestone (Phases 3+4; ecosystem follow-ups inline)
 
@@ -137,10 +148,10 @@ native-backend debug
 info (dev-backend debugger only today); `devx-lsp` rename/rename-symbol and
 multi-root workspaces.
 
-1. Arena/region allocation in the generated C runtime with
-   ownership-driven freeing for lists/strings (keep leak-free
-   correctness via conformance suite).
+1. ~~Arena runtime~~ ✅ landed v0.6.0 (bump arena + scoped blocks);
+   ownership-driven per-value freeing for lists/strings next.
 2. ~~List patterns~~ ✅ landed v0.5.0 (tuple/list patterns).
+3. Modules with namespaces/imports — largest remaining language gap.
 3. Incremental `devxc check` cache (per-function, content-hashed)
    with measured speedup on the examples/project.
 4. Parser fuzzer harness with seed corpus from `examples/`.

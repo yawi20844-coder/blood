@@ -1,5 +1,29 @@
 # DEVX Changelog
 
+## 0.6.0 — 2026-12-30 (arena runtime + scoped arena blocks)
+
+- Runtime: the C backend's leak-everything malloc policy is
+  replaced by a bump arena (`devx_arena_alloc`/`_realloc`/`_mark`/
+  `_rewind` over 64 KiB blocks, wholesale free at exit). All
+  runtime allocation routes through it: strings, string builder,
+  list storage (growth copies into fresh arena slots), fmt
+  helpers, closure capture structs, dir listings.
+- Language: scoped `arena { ... }` statements (Blood `std.arena`
+  equivalent) on both backends. Checker forbids escapes:
+  return/break/continue crossing, storing arena-local heap values
+  into outer variables/containers (incl. mutating methods on
+  outer receivers), passing heap locals as ref/mutref args.
+  Copy-typed results assign out freely. No escapes at all in v1
+  (even `.clone()` inside stays inside).
+- Measured (native, string-churn loop, identical output): peak
+  RSS ~10 MB with per-iteration arenas vs ~842 MB leaking —
+  ~82x. See DEVX_BENCHMARKS.md.
+- Fixes with regression tests: plain-function ref/mutref args
+  were passed by value where the callee expects a pointer
+  (native segfault on any `f(ref x)` call); checker helper name
+  collision (`_root_name`).
+- Tests: 136 -> 147. `examples/arena.devx` byte-identical.
+
 ## 0.5.0 — 2026-12-30 (tuple/list patterns; Blood parity program)
 
 - Language: tuple patterns `(a, b)` and list patterns

@@ -8,9 +8,11 @@ checks bounds, `unwrap` checks presence — the same failures the
 interpreter reports, as clean errors instead of crashes.
 
 Unsupported-in-C constructs (JSON values) fail with a clear
-compile-time error.  Memory is leaked (malloc without free) in
-v0.1: ownership-based reclamation arrives with the Phase-3 runtime.
-That is a documented limitation, not silent miscompilation.
+compile-time error.  Allocation goes through a bump arena
+(devx_arena_alloc): blocks are freed wholesale at exit, and the
+`arena {}` statement rewinds its region on block exit (the checker
+forbids escapes).  Per-value ownership-driven freeing is future
+work (Phase 3), not silent miscompilation.
 """
 
 import copy
@@ -40,6 +42,65 @@ static char **devx_argv = NULL;
 static void devx_die(const char *msg) {
     fprintf(stderr, "devxc runtime error: %s\n", msg);
     exit(1);
+}
+
+/* -- arena allocator (v0.6.0) --
+   Bump allocation over 64 KiB blocks (16-byte aligned). All runtime
+   allocation routes here; individual frees are unnecessary, and
+   would-be realloc copies into a fresh slot, abandoning the old
+   one. devx_arena_mark/rewind implement scoped regions: the
+   `arena {}` statement marks on entry and rewinds on exit (the
+   checker forbids escapes across the boundary). All remaining
+   blocks are freed wholesale at exit via atexit. */
+typedef struct DevxArenaBlock {
+    struct DevxArenaBlock *next;
+    size_t cap;
+    size_t used;
+    char pad[8];
+} DevxArenaBlock;
+static DevxArenaBlock *devx_arena_head = NULL;
+static void devx_arena_free_all(void) {
+    while (devx_arena_head) {
+        DevxArenaBlock *next = devx_arena_head->next;
+        free(devx_arena_head);
+        devx_arena_head = next;
+    }
+}
+static void *devx_arena_alloc(size_t n) {
+    size_t need = (n + 15) & ~(size_t)15;
+    if (!devx_arena_head) atexit(devx_arena_free_all);
+    if (!devx_arena_head || devx_arena_head->used + need > devx_arena_head->cap) {
+        size_t cap = need > 65536 ? need : 65536;
+        DevxArenaBlock *b = (DevxArenaBlock *)malloc(sizeof(DevxArenaBlock) + cap);
+        if (!b) devx_die("out of memory (arena allocation)");
+        b->cap = cap; b->used = 0; b->next = devx_arena_head;
+        devx_arena_head = b;
+    }
+    void *p = (char *)(devx_arena_head + 1) + devx_arena_head->used;
+    devx_arena_head->used += need;
+    return p;
+}
+static void *devx_arena_realloc(void *ptr, size_t old_n, size_t new_n) {
+    void *q;
+    if (new_n <= old_n) return ptr;
+    q = devx_arena_alloc(new_n);
+    if (old_n > 0) memcpy(q, ptr, old_n);
+    return q;
+}
+typedef struct { DevxArenaBlock *block; size_t used; } DevxArenaMark;
+static DevxArenaMark devx_arena_mark(void) {
+    DevxArenaMark m;
+    m.block = devx_arena_head;
+    m.used = devx_arena_head ? devx_arena_head->used : 0;
+    return m;
+}
+static void devx_arena_rewind(DevxArenaMark m) {
+    while (devx_arena_head && devx_arena_head != m.block) {
+        DevxArenaBlock *next = devx_arena_head->next;
+        free(devx_arena_head);
+        devx_arena_head = next;
+    }
+    if (devx_arena_head) devx_arena_head->used = m.used;
 }
 static void devx_check_index(int64_t idx, int64_t size) {
     if (idx < 0 || idx >= size) {
@@ -96,13 +157,14 @@ static void devx_no_match(void) { devx_die("no match arm matched the value"); }
 typedef struct { char *buf; size_t len; size_t cap; } DevxSB;
 static void devx_sb_init(DevxSB *sb) {
     sb->cap = 64; sb->len = 0;
-    sb->buf = (char *)malloc(sb->cap);
+    sb->buf = (char *)devx_arena_alloc(sb->cap);
     sb->buf[0] = '\0';
 }
 static void devx_sb_grow(DevxSB *sb, size_t need) {
     if (sb->len + need + 1 > sb->cap) {
+        size_t old_cap = sb->cap;
         while (sb->len + need + 1 > sb->cap) sb->cap *= 2;
-        sb->buf = (char *)realloc(sb->buf, sb->cap);
+        sb->buf = (char *)devx_arena_realloc(sb->buf, old_cap, sb->cap);
     }
 }
 static void devx_sb_app(DevxSB *sb, const char *s) {
@@ -114,7 +176,7 @@ static void devx_sb_app(DevxSB *sb, const char *s) {
 }
 static char *devx_xstrdup(const char *s) {
     size_t n = strlen(s) + 1;
-    char *p = (char *)malloc(n);
+    char *p = (char *)devx_arena_alloc(n);
     memcpy(p, s, n);
     return p;
 }
@@ -151,7 +213,7 @@ static char *devx_str_at(const char *s, int64_t idx) {
     devx_check_index(idx, len);
     int64_t off = devx_str_byte_offset(s, idx);
     int nb = devx_cp_bytes((unsigned char)s[off]);
-    char *out = (char *)malloc(nb + 1);
+    char *out = (char *)devx_arena_alloc(nb + 1);
     memcpy(out, s + off, nb);
     out[nb] = '\0';
     return out;
@@ -163,7 +225,7 @@ static int64_t devx_str_next_idx(const char *s, int64_t byte_pos) {
 }
 static char *devx_str_at_byte(const char *s, int64_t byte_pos) {
     int nb = devx_cp_bytes((unsigned char)s[byte_pos]);
-    char *out = (char *)malloc(nb + 1);
+    char *out = (char *)devx_arena_alloc(nb + 1);
     memcpy(out, s + byte_pos, nb);
     out[nb] = '\0';
     return out;
@@ -198,7 +260,7 @@ static char *devx_str_trim(const char *s) {
     const char *e = a + strlen(a);
     while (e > a && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\n' || e[-1] == '\r')) e--;
     size_t n = (size_t)(e - a);
-    char *out = (char *)malloc(n + 1);
+    char *out = (char *)devx_arena_alloc(n + 1);
     memcpy(out, a, n); out[n] = '\0';
     return out;
 }
@@ -213,7 +275,7 @@ static char *devx_str_replace(const char *s, const char *old, const char *nw) {
     const char *hit;
     while ((hit = strstr(p, old)) != NULL) {
         size_t pre = (size_t)(hit - p);
-        char *tmp = (char *)malloc(pre + 1);
+        char *tmp = (char *)devx_arena_alloc(pre + 1);
         memcpy(tmp, p, pre); tmp[pre] = '\0';
         devx_sb_app(&sb, tmp);
         devx_sb_app(&sb, nw);
@@ -245,9 +307,9 @@ static DevxStrVec devx_str_split(const char *s, const char *sep) {
     for (;;) {
         const char *hit = strstr(p, sep);
         size_t n = hit ? (size_t)(hit - p) : strlen(p);
-        char *part = (char *)malloc(n + 1);
+        char *part = (char *)devx_arena_alloc(n + 1);
         memcpy(part, p, n); part[n] = '\0';
-        if (v.len == cap) { cap = cap ? cap * 2 : 8; v.items = (char **)realloc(v.items, cap * sizeof(char *)); }
+        if (v.len == cap) { cap = cap ? cap * 2 : 8; v.items = (char **)devx_arena_realloc(v.items, v.len * sizeof(char *), cap * sizeof(char *)); }
         v.items[v.len++] = part;
         if (!hit) break;
         p = hit + slen;
@@ -260,9 +322,9 @@ static DevxStrVec devx_str_chars(const char *s) {
     const unsigned char *p = (const unsigned char *)s;
     while (*p) {
         int nb = devx_cp_bytes(*p);
-        char *ch = (char *)malloc(nb + 1);
+        char *ch = (char *)devx_arena_alloc(nb + 1);
         memcpy(ch, p, nb); ch[nb] = '\0';
-        if (v.len == cap) { cap = cap ? cap * 2 : 8; v.items = (char **)realloc(v.items, cap * sizeof(char *)); }
+        if (v.len == cap) { cap = cap ? cap * 2 : 8; v.items = (char **)devx_arena_realloc(v.items, v.len * sizeof(char *), cap * sizeof(char *)); }
         v.items[v.len++] = ch;
         p += nb;
     }
@@ -374,9 +436,9 @@ static DevxStrVec devx_split_lines(const char *text) {
         const char *nl = strchr(p, '\n');
         size_t n = nl ? (size_t)(nl - p) : strlen(p);
         if (n > 0 && p[n - 1] == '\r') n--;
-        char *line = (char *)malloc(n + 1);
+        char *line = (char *)devx_arena_alloc(n + 1);
         memcpy(line, p, n); line[n] = '\0';
-        if (v.len == cap) { cap = cap ? cap * 2 : 8; v.items = (char **)realloc(v.items, cap * sizeof(char *)); }
+        if (v.len == cap) { cap = cap ? cap * 2 : 8; v.items = (char **)devx_arena_realloc(v.items, v.len * sizeof(char *), cap * sizeof(char *)); }
         v.items[v.len++] = line;
         if (!nl) break;
         p = nl + 1;
@@ -398,7 +460,7 @@ static DevxStrVec devx_list_dir(const char *path) {
     struct dirent *ent;
     while ((ent = readdir(d)) != NULL) {
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
-        if (v.len == cap) { cap = cap ? cap * 2 : 8; v.items = (char **)realloc(v.items, cap * sizeof(char *)); }
+        if (v.len == cap) { cap = cap ? cap * 2 : 8; v.items = (char **)devx_arena_realloc(v.items, v.len * sizeof(char *), cap * sizeof(char *)); }
         v.items[v.len++] = devx_xstrdup(ent->d_name);
     }
     closedir(d);
@@ -1089,15 +1151,16 @@ class CBackend:
         elem_c = self.c_type(ty[1])
         L = []
         L.append(f"static {base} *devx_{m}_new(void) {{")
-        L.append(f"    {base} *xs = ({base} *)malloc(sizeof({base}));")
+        L.append(f"    {base} *xs = ({base} *)devx_arena_alloc(sizeof({base}));")
         L.append("    xs->cap = 8; xs->len = 0;")
-        L.append(f"    xs->data = ({elem_c} *)malloc(xs->cap * sizeof({elem_c}));")
+        L.append(f"    xs->data = ({elem_c} *)devx_arena_alloc(xs->cap * sizeof({elem_c}));")
         L.append("    return xs;")
         L.append("}")
         L.append(f"static void devx_{m}_push({base} *xs, {elem_c} v) {{")
         L.append("    if (xs->len == xs->cap) {")
-        L.append("        xs->cap *= 2;")
-        L.append(f"        xs->data = ({elem_c} *)realloc(xs->data, xs->cap * sizeof({elem_c}));")
+        L.append("        int64_t old_cap = xs->cap;")
+        L.append("        xs->cap = old_cap ? old_cap * 2 : 8;")
+        L.append(f"        xs->data = ({elem_c} *)devx_arena_realloc(xs->data, old_cap * sizeof({elem_c}), xs->cap * sizeof({elem_c}));")
         L.append("    }")
         L.append("    xs->data[xs->len++] = v;")
         L.append("}")
@@ -1490,6 +1553,12 @@ class _FnGen:
             ct = self.b.c_type(ty)
             self.emit(f"{ct} v_{node['name']} = {value_expr};")
             self.declare_var(node["name"], ty, "own")
+            return
+        if kind == "arena":
+            mark = self.fresh("__arena_mark")
+            self.emit(f"DevxArenaMark {mark} = devx_arena_mark();")
+            self.gen_block(node["body"])
+            self.emit(f"devx_arena_rewind({mark});")
             return
         if kind == "exprstmt":
             self.gen_value_stmt(node["value"])
@@ -1941,7 +2010,7 @@ class _FnGen:
         clos_ty = f"DevxClos_{site_id}"
         if site["captures"]:
             ptr = self.fresh("__clos")
-            self.emit(f"{clos_ty} {ptr} = ({clos_ty})malloc("
+            self.emit(f"{clos_ty} {ptr} = ({clos_ty})devx_arena_alloc("
                       f"sizeof(struct DevxClos_{site_id}_s));")
             for cap in site["captures"]:
                 fake = {"kind": "name", "name": cap["name"],
@@ -2185,26 +2254,35 @@ class _FnGen:
     def _gen_fn_call(self, node, c_name, args, param_tys, receiver_expr=None,
                      receiver_param_ty=None):
         decl_name = c_name
+        # Look the declaration up first: ref/mutref parameters must be
+        # passed by address (regression: plain-fn ref args were passed
+        # by value where the callee expects a pointer -> segfault).
+        decl = None
+        for nm, d, _pt, _rt in self.b._fn_list:
+            if nm == c_name:
+                decl = d
+                break
         arg_exprs = []
         start = 0
         if receiver_expr is not None:
             arg_exprs.append(receiver_expr)
             start = 1
         for i, a in enumerate(args):
+            idx = start + i
+            pmode = None
+            if decl is not None and idx < len(decl["params"]):
+                pmode = decl["params"][idx].get("mode")
+            if pmode in ("ref", "mutref"):
+                arg_exprs.append(self._gen_address(a))
+                continue
             value = self._seq_expr(a)
             pty = None
             if param_tys:
-                idx = start + i
                 if idx < len(param_tys):
                     pty = param_tys[idx]
             value = self.cast(value, a.get("ty"), pty)
             arg_exprs.append(value)
         # defaults
-        decl = None
-        for nm, d, _pt, _rt in self.b._fn_list:
-            if nm == c_name:
-                decl = d
-                break
         if decl is not None:
             provided = len(args) + (1 if receiver_expr is not None else 0)
             for i in range(provided, len(decl["params"])):
@@ -2359,7 +2437,7 @@ class _FnGen:
                 return f"devx_env({nm}, {dflt}, true)"
             return f"devx_env({nm}, NULL, false)"
         if name == "cwd":
-            return "({ char *__b = (char *)malloc(4096); if (!getcwd(__b, 4096)) devx_die(\"getcwd failed\"); __b; })"
+            return "({ char *__b = (char *)devx_arena_alloc(4096); if (!getcwd(__b, 4096)) devx_die(\"getcwd failed\"); __b; })"
         if name == "read_text":
             p = self.gen_expr(args[0])
             return f"devx_read_file_all({p})"

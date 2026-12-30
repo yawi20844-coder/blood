@@ -274,6 +274,7 @@ class Checker:
             "subst": dict(subst),
             "type_params": list(decl["type_params"]),
             "loop_stack": [],  # list of lists of break types
+            "arena_stack": [],  # [{boundary: Scope, loop_depth: int}]
             "authoritative": authoritative,
         }
         prev, self._ctx = self._ctx, ctx
@@ -386,6 +387,76 @@ class Checker:
         node["ty"] = tail
         return tail
 
+    # -- arena blocks (v0.6.0) ----------------------------------------
+    # An `arena { ... }` statement allocates from a scoped region in
+    # the native runtime (mark on entry, rewind on exit). The checker
+    # conservatively forbids escapes: no `return`/`break`/`continue`
+    # crossing the boundary, no storing arena-local values into
+    # outer variables/containers, no passing them as ref/mutref args.
+    def _arena_top(self):
+        if not self._ctx:
+            return None
+        stack = self._ctx.get("arena_stack") or []
+        return stack[-1] if stack else None
+
+    def _is_arena_local(self, name, env):
+        top = self._arena_top()
+        if top is None:
+            return False
+        boundary = top["boundary"]
+        cur = env
+        passed_boundary = False
+        while cur is not None:
+            if cur is boundary:
+                passed_boundary = True
+            if name in cur.vars:
+                return not passed_boundary
+            cur = cur.parent
+        return False
+
+    def _arena_root_name(self, node):
+        while isinstance(node, dict) and node.get("kind") in ("field", "index"):
+            node = node["receiver"] if node["kind"] == "field" else node["container"]
+        if isinstance(node, dict) and node.get("kind") == "name":
+            return node.get("name")
+        return None
+
+    def _refs_arena_local(self, node, env):
+        if isinstance(node, dict):
+            if node.get("kind") == "name":
+                nm = node.get("name", "")
+                info = env.find(nm) if env is not None else None
+                # Copy locals are values, not storage: using one cannot
+                # dangle. Only heap-bearing (non-Copy) locals escape.
+                if self._is_arena_local(nm, env) \
+                        and not (info is not None and is_copy(info.ty)):
+                    return True
+            return any(self._refs_arena_local(v, env) for v in node.values())
+        if isinstance(node, (list, tuple)):
+            return any(self._refs_arena_local(v, env) for v in node)
+        return False
+
+    def _check_arena_escape(self, node, env, value_node, what="value"):
+        if self._arena_top() is None:
+            return
+        vty = value_node.get("ty") if isinstance(value_node, dict) else None
+        if vty is not None and vty != UNKNOWN and is_copy(vty):
+            return  # a Copy-typed value carries no arena storage
+        if self._refs_arena_local(value_node, env):
+            raise err(f"arena escape: {what} refers to arena-local "
+                      f"storage and would dangle after the arena block; "
+                      f"keep it inside the arena (scalar/Copy results "
+                      f"assigned out are fine)", node)
+
+    def _check_arena_crossing(self, node, kw):
+        top = self._arena_top()
+        if top is None:
+            return
+        if len(self._ctx["loop_stack"]) <= top["loop_depth"]:
+            raise err(f"`{kw}` cannot cross an arena boundary (the arena "
+                      f"rewind would be skipped); move the arena inside "
+                      f"the loop or restructure with a flag", node)
+
     def check_stmt(self, node, env, expected=None):
         kind = node["kind"]
         if kind == "let":
@@ -422,11 +493,25 @@ class Checker:
                 self._mark_moved(node["init"], env)
             node["ty"] = VOID
             return VOID
+        if kind == "arena":
+            self._ctx["arena_stack"].append(
+                {"boundary": env, "loop_depth": len(self._ctx["loop_stack"])})
+            try:
+                self.check_block(node["body"], env)
+            finally:
+                self._ctx["arena_stack"].pop()
+            node["ty"] = VOID
+            return VOID
         if kind == "exprstmt":
             ty = self.check_expr(node["value"], env, expected=expected)
             node["ty"] = ty
             return ty
         if kind == "return":
+            if self._arena_top() is not None:
+                raise err("`return` cannot cross an arena boundary "
+                          "(arena-local values would dangle); compute the "
+                          "result into an outer variable instead, or move "
+                          "the arena inside the function", node)
             expected = self._ctx["expected_return"]
             if node["value"] is None:
                 if expected not in (None, VOID):
@@ -442,6 +527,7 @@ class Checker:
             node["ty"] = actual
             return VOID
         if kind == "break":
+            self._check_arena_crossing(node, "break")
             if not self._ctx["loop_stack"]:
                 raise err("`break` outside a loop", node)
             if node["value"] is None:
@@ -453,6 +539,7 @@ class Checker:
                 node["ty"] = actual
             return VOID
         if kind == "continue":
+            self._check_arena_crossing(node, "continue")
             if not self._ctx["loop_stack"]:
                 raise err("`continue` outside a loop", node)
             node["ty"] = VOID
@@ -1449,6 +1536,7 @@ class Checker:
                "inferred": None, "subst": dict(subst),
                "type_params": list(self._ctx["type_params"]),
                "loop_stack": [],
+               "arena_stack": [],
                "authoritative": self._ctx.get("authoritative", True)}
         prev, self._ctx = self._ctx, ctx
         try:
@@ -1506,6 +1594,17 @@ class Checker:
             raise err(f"{decl['name']} expects {exp} argument(s), got {len(all_args)}",
                       node)
         subst = {}
+        # Arena: a mutating method on an outer receiver must not store
+        # arena-local values into it.
+        if receiver_node is not None and params \
+                and params[0].get("mode") == "mutref" \
+                and self._arena_top() is not None:
+            rroot = self._arena_root_name(receiver_node)
+            if rroot is not None and not self._is_arena_local(rroot, env):
+                for a in args:
+                    self._check_arena_escape(
+                        a, env, a,
+                        f"argument to mutating method `{decl['name']}`")
         # receiver (methods) handled by caller via receiver_ty.
         first = 1 if receiver_node is not None else 0
         if receiver_node is not None:
@@ -1544,6 +1643,11 @@ class Checker:
                 if p["mode"] in ("ref", "mutref") and arg["kind"] != "name":
                     raise err(f"argument for `ref` parameter {p['name']!r} must be "
                               f"a variable in v0.1", arg)
+                if p["mode"] in ("ref", "mutref") \
+                        and self._refs_arena_local(arg, env):
+                    raise err(f"arena-local value cannot be passed as "
+                              f"`{p['mode']}` parameter {p['name']!r} "
+                              f"(borrows cannot outlive the arena)", arg)
                 if p["mode"] == "mutref":
                     self._require_mutable_root(arg, env, node,
                                                 f"pass a mutable borrow to {decl['name']}",
@@ -1682,6 +1786,12 @@ class Checker:
         if name in MUTATING_METHODS:
             self._require_mutable_root(recv_node, env, node,
                                        f"call mutating method `{name}`")
+            rroot = self._arena_root_name(recv_node)
+            if rroot is not None and not self._is_arena_local(rroot, env):
+                for a in args:
+                    self._check_arena_escape(
+                        a, env, a,
+                        f"argument to mutating method `{name}`")
         if name == "assert":
             arity(1, 2)
             self._expect(args[0], BOOL, check_arg(0))
@@ -1940,6 +2050,18 @@ class Checker:
         raise err(f"cannot index a {type_str(cont_ty)}", node)
 
     def _expr_assign(self, node, env, expected):
+        result = self._expr_assign_inner(node, env, expected)
+        # Post-check (value node now has a stamped type): storing an
+        # arena-local heap value into an outer variable/container
+        # would dangle after the arena rewind.
+        if self._arena_top() is not None:
+            root = self._arena_root_name(node["target"])
+            if root is not None and not self._is_arena_local(root, env):
+                self._check_arena_escape(node, env, node["value"],
+                                         "assigned value")
+        return result
+
+    def _expr_assign_inner(self, node, env, expected):
         target = node["target"]
         op = node["op"]
         value = node["value"]

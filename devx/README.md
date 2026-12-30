@@ -73,8 +73,9 @@ Programs run directly via shebang: `#!/usr/bin/env devxc`.
 
 Enforced at compile time (checker) and backed by runtime checks in
 generated code — see [`DEVX_SECURITY.md`](DEVX_SECURITY.md) for the
-precise guarantee list and the honest non-guarantees (v0.1 native
-backend leaks memory; ASCII-only case mapping in C).
+precise guarantee list and the honest non-guarantees (native allocation is
+arena-based with no per-value freeing yet; ASCII-only case
+mapping in C).
 
 * No null: `Option<T>` / `Result<T,E>` everywhere.
 * Immutable by default (`let mut` to mutate — including through
@@ -128,13 +129,14 @@ a working dual-backend compiler (Phases 0–2). v0.2.0 (same day) adds
 the ecosystem layer: assertions, a seven-module in-language stdlib,
 `--trace`/breakpoint debugging, `devx-test`, `devx-lint`, `devx-doc`,
 the `devx-lsp` language server, and an offline package registry —
-136 automated tests, with the ecosystem demo byte-identical across
+147 automated tests, with the ecosystem demo byte-identical across
 backends. It remains a bootstrap —
 the compiler itself is Python, the production backend targets C
 until LLVM is available (Phase 5), and async/GPU/incremental
 compilation are designed but not yet implemented (Phases 3–7;
 closures and the linear-time string builder landed in 0.3.0,
-tuples in 0.4.0, and tuple/list `match` patterns in 0.5.0).
+tuples in 0.4.0, tuple/list `match` patterns in 0.5.0, and the
+arena runtime + scoped `arena {}` blocks in 0.6.0).
 DEVX_BLOOD_PARITY.md tracks porting every Blood feature into DEVX. Self-hosting is the Phase-8 goal; DEVX does not
 claim it today. See [`DEVX_STATUS.md`](DEVX_STATUS.md).
 
