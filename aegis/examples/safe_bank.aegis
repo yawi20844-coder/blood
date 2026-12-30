@@ -1,0 +1,52 @@
+# safe_bank.aegis — structs, methods, enums, and safe failure handling.
+# There is no null and no silent failure: every risky operation says so
+# in its type, and the caller must handle the None case.
+
+type Account {
+    owner: str,
+    balance_cents: int,
+}
+
+enum TxnResult {
+    Approved(new_balance: int),
+    Rejected,
+}
+
+# Methods are plain functions whose first parameter is the receiver.
+# `mut` makes the receiver writable inside the method.
+fn Account.deposit(mut acct: Account, amount: int) -> bool {
+    if amount <= 0 {
+        return false
+    }
+    acct.balance_cents = acct.balance_cents + amount
+    true
+}
+
+fn Account.withdraw(mut acct: Account, amount: int) -> TxnResult {
+    if amount <= 0 || amount > acct.balance_cents {
+        return TxnResult.Rejected
+    }
+    acct.balance_cents = acct.balance_cents - amount
+    TxnResult.Approved(acct.balance_cents)
+}
+
+fn describe(result: TxnResult) -> str {
+    match result {
+        TxnResult.Approved(bal) => "approved, new balance $${bal}",
+        TxnResult.Rejected => "rejected: insufficient funds",
+    }
+}
+
+fn main() {
+    let mut acct = Account { owner: "Ada", balance_cents: 10000 }
+    print("opened account for ${acct.owner} with $${acct.balance_cents}")
+
+    let ok = acct.deposit(2500)
+    print("deposit 2500 -> ${ok}, balance $${acct.balance_cents}")
+
+    print(describe(acct.withdraw(4000)))
+    print(describe(acct.withdraw(999999)))
+    print("final balance $${acct.balance_cents}")
+}
+
+main()

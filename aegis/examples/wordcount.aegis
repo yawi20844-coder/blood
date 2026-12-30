@@ -1,0 +1,30 @@
+# wordcount.aegis — a small Linux CLI tool.
+# Run: aegis run examples/wordcount.aegis somefile.txt
+#
+# File access is explicit (read_text), paths are checked, and a
+# missing file is a clean error — no crashes, no shell injection.
+
+fn usage() {
+    print("usage: aegis run wordcount.aegis <file>")
+}
+
+fn main() {
+    let argv = args()
+    if argv.len() == 0 {
+        usage()
+        return
+    }
+    let path = argv[0]
+    let text = read_text(path)
+    let words = text.split(" ")
+    let mut count = 0
+    for w in words {
+        if w.trim().len() > 0 {
+            count = count + 1
+        }
+    }
+    let lines = read_lines(path).len()
+    print("${path}: ${count} words, ${lines} lines, ${text.len()} chars")
+}
+
+main()

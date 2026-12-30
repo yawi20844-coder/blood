@@ -1,0 +1,45 @@
+# hello.aegis — a tour of the basics.
+# Run: aegis run examples/hello.aegis
+
+fn square(x: int) -> int => x * x
+
+fn main() {
+    # Variables are immutable by default. Mutation is opt-in:
+    let greeting = "Hello"
+    let mut counter = 0
+    counter = counter + 1
+    print("${greeting} #${counter} from Aegis!")
+
+    # Lists, lambdas, and functional helpers:
+    let nums = [1, 2, 3, 4, 5, 6]
+    let doubled = nums.map(fn(x) => x * 2)
+    let big = doubled.filter(fn(x) => x > 6)
+    let total = big.reduce(fn(acc, x) => acc + x, 0)
+    print("doubled: ${doubled}")
+    print("big: ${big}, sum: ${total}")
+    print("squares: ${nums.map(square)}")
+
+    # No null: absence is Option (None / Some(value)).
+    let maybe = nums.get(10)
+    print("get(10) = ${maybe}, fallback = ${maybe.unwrap_or(-1)}")
+
+    # Ranges work everywhere a sequence does:
+    let mut acc = 0
+    for i in 0..=4 {
+        acc = acc + i
+    }
+    print("sum 0..=4 = ${acc}")
+
+    # Match is exhaustive — the compiler (runtime in v0.1) checks it:
+    let grade = 87
+    let label = match grade {
+        100 => "perfect",
+        _ => if grade >= 90 { "A" }
+             else if grade >= 80 { "B" }
+             else if grade >= 70 { "C" }
+             else { "pass" },
+    }
+    print("grade ${grade} -> ${label}")
+}
+
+main()

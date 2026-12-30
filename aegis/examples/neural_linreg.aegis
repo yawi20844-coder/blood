@@ -1,0 +1,46 @@
+# neural_linreg.aegis — your first AI program in Aegis.
+#
+# We learn the line y = 2x + 1 from five samples with gradient
+# descent, using nothing but tensors and deterministic math.
+# Tensors are immutable and shape-checked: a mismatched matrix
+# multiplication is a clean error, never corrupted memory.
+#
+# Run: aegis run examples/neural_linreg.aegis
+
+fn main() {
+    # Training data: x -> y, where the true rule is y = 2x + 1.
+    let x = tensor([[0.0], [1.0], [2.0], [3.0], [4.0]])
+    let y = tensor([[1.0], [3.0], [5.0], [7.0], [9.0]])
+    let n = 5.0
+
+    # Parameters start at zero and are updated by rebinding.
+    let mut w = tensor([[0.0]])
+    let mut b = tensor([[0.0]])
+    let mut lr = 0.05
+
+    for epoch in 0..300 {
+        let pred = x @ w + b
+        let err = pred - y
+        let loss = (err * err).mean()
+
+        # Gradients of the mean squared error.
+        let grad_w = x.transpose() @ err / n
+        let grad_b = err.mean()
+
+        w = w - grad_w * lr
+        b = b - grad_b * 0.05
+
+        if epoch % 60 == 0 {
+            print("epoch ${epoch}: loss = ${loss}")
+        }
+    }
+
+    print("learned: w = ${w.to_list()}, b = ${b.to_list()}")
+    print("(truth:  w = [[2.0]],       b = [[1.0]])")
+
+    let probe = tensor([[10.0]])
+    let guess = probe @ w + b
+    print("predict x=10 -> ${guess.to_list()} (truth: [[21.0]])")
+}
+
+main()
