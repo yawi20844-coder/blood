@@ -1,6 +1,12 @@
 module project.main
+
+import util
+import std.mathx
+
 // Multi-file example entry point. Build with:
 //   devx-build examples/project   (see devx.toml next to this file)
+// `import`ed modules load automatically; stdlib modules resolve
+// from the built-in stdlib directory.
 
 fn main() -> void {
     print(greet_upper("devx"))

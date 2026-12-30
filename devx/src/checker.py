@@ -99,6 +99,9 @@ class Checker:
         self.diag = Diagnostics()
         self.fn_returns = {}  # non-generic inferred/annotated returns
         self.instances = {}   # (name, type_args tuple) -> record
+        self.modules = {}     # module name (or None for root) -> index
+        self.entry_name = None  # full name of the unique `main`, if any
+        self._const_decl = {}   # full const name -> decl
         self._inst_in_progress = set()
         self._ctx = None      # current function context
 
@@ -143,66 +146,218 @@ class Checker:
             "consts": self.consts,
             "fn_returns": self.fn_returns,
             "instances": self.instances,
+            "entry": self.entry_name,
         }
 
     # ------------------------------------------------------------------
     def _register_types(self):
         for prog in self.programs:
+            mod = prog.get("module")
             for decl in prog["decls"]:
+                if decl["kind"] not in ("struct_decl", "enum_decl"):
+                    continue
+                decl["module"] = mod
+                decl["imports"] = list(prog.get("imports") or [])
+                decl.setdefault("pub", False)
+                short = decl["name"]
+                full = f"{mod}.{short}" if mod else short
+                decl["full_name"] = full
+                if full in self.structs or full in self.enums:
+                    raise err(f"type {full!r} is already declared", decl)
+                self.modules.setdefault(mod, {"types": {}, "prog": prog})
+                self.modules[mod]["types"][short] = decl
                 if decl["kind"] == "struct_decl":
-                    if decl["name"] in self.structs or decl["name"] in self.enums:
-                        raise err(f"type {decl['name']!r} is already declared", decl)
-                    self.structs[decl["name"]] = {
-                        "fields": decl["fields"], "node": decl}
-                elif decl["kind"] == "enum_decl":
-                    if decl["name"] in self.enums or decl["name"] in self.structs:
-                        raise err(f"type {decl['name']!r} is already declared", decl)
+                    self.structs[full] = {
+                        "fields": decl["fields"], "node": decl,
+                        "module": mod, "pub": decl["pub"], "short": short}
+                else:
                     variants = {}
                     order = []
                     for v in decl["variants"]:
                         variants[v["name"]] = list(v["payload"])
                         order.append(v["name"])
-                    self.enums[decl["name"]] = {"variants": variants, "order": order,
-                                                 "node": decl}
+                    self.enums[full] = {"variants": variants, "order": order,
+                                        "node": decl, "module": mod,
+                                        "pub": decl["pub"], "short": short}
+
+    def _type_ctx(self, node):
+        """(module, imports) governing a type/name resolution site."""
+        if isinstance(node, dict) and "module" in node:
+            return node.get("module"), node.get("imports") or []
+        if self._ctx:
+            return self._ctx.get("module"), self._ctx.get("imports") or []
+        return None, []
+
+    def _all_type_names(self):
+        return set(self.structs) | set(self.enums)
+
+    def _type_info(self, full):
+        return self.structs.get(full) or self.enums.get(full)
+
+    def _check_type_access(self, full, node, mod=None, imports=None):
+        info = self._type_info(full)
+        if info is None:
+            return
+        if mod is None and imports is None:
+            mod, imports = self._type_ctx(node)
+        dm = info.get("module")
+        if dm is None or dm == mod:
+            return
+        if info.get("pub") and dm in (imports or []):
+            return
+        raise err(f"type {full!r} is private to module {dm!r} "
+                  f"(or not imported by this file)", node)
+
+    def _check_decl_access(self, decl, node, what):
+        if not isinstance(decl, dict):
+            return
+        dm = decl.get("module")
+        mod, imports = self._type_ctx(node)
+        if dm is None or dm == mod:
+            return
+        if decl.get("pub") and dm in imports:
+            return
+        raise err(f"{what} is private to module {dm!r} (add `pub` there "
+                  f"and `import {dm}` here)", node)
+
+    def _resolve_named_type(self, raw, node):
+        """Normalize a parsed named type to its full identity,
+        enforcing module visibility. Bare names resolve in the
+        current module, then root, then unique pub+imported."""
+        mod, imports = self._type_ctx(node)
+        all_types = self._all_type_names()
+        if "." in raw:
+            if raw in all_types:
+                self._check_type_access(raw, node, mod, imports)
+                return raw
+            raise err(f"unknown type {raw!r}", node)
+        if mod and f"{mod}.{raw}" in all_types:
+            return f"{mod}.{raw}"
+        if raw in all_types:
+            return raw
+        cands = []
+        for im in imports:
+            fk = f"{im}.{raw}"
+            if fk in all_types and self._type_info(fk).get("pub"):
+                cands.append(fk)
+        if len(cands) == 1:
+            return cands[0]
+        if len(cands) > 1:
+            raise err(f"ambiguous type {raw!r} (imported from "
+                      f"{', '.join(cands)}); qualify it with its module", node)
+        for full in sorted(all_types):
+            if full.endswith("." + raw):
+                dmod = full[:-(len(raw) + 1)]
+                raise err(f"type {raw!r} belongs to module {dmod!r}; write "
+                          f"`import {dmod}` and qualify as `{full}` "
+                          f"(and `pub` it there)", node)
+        raise err(f"unknown type {raw!r}", node)
+
+    def _resolve_type_name_quiet(self, name, node):
+        mod, imports = self._type_ctx(node)
+        all_types = self._all_type_names()
+        if "." in name:
+            return name if name in all_types else None
+        if mod and f"{mod}.{name}" in all_types:
+            return f"{mod}.{name}"
+        if name in all_types:
+            return name
+        cands = [f"{im}.{name}" for im in imports
+                 if f"{im}.{name}" in all_types
+                 and self._type_info(f"{im}.{name}").get("pub")]
+        return cands[0] if len(cands) == 1 else None
+
+    def _resolve_fn_name(self, fname, node):
+        """Bare function name -> decl, via current module, then root,
+        then unique pub fn in an imported module."""
+        mod, imports = self._type_ctx(node)
+        if mod and f"{mod}.{fname}" in self.fns:
+            return self.fns[f"{mod}.{fname}"]
+        if fname in self.fns:
+            return self.fns[fname]
+        cands = []
+        for im in imports:
+            fk = f"{im}.{fname}"
+            if fk in self.fns and self.fns[fk].get("pub"):
+                cands.append(fk)
+        if len(cands) == 1:
+            return self.fns[cands[0]]
+        if len(cands) > 1:
+            raise err(f"ambiguous function {fname!r} (imported from "
+                      f"{', '.join(cands)}); qualify it with its module", node)
+        for full in sorted(self.fns):
+            if full.endswith("." + fname):
+                dmod = full[:-(len(fname) + 1)]
+                raise err(f"function {fname!r} belongs to module {dmod!r}; "
+                          f"write `import {dmod}` and call `{full}(...)` "
+                          f"(and `pub` it there)", node)
+        return None
+
+    def _resolve_const_name(self, name, node):
+        mod, imports = self._type_ctx(node)
+        if mod and f"{mod}.{name}" in self.consts:
+            return f"{mod}.{name}"
+        if name in self.consts:
+            return name
+        cands = []
+        for im in imports:
+            fk = f"{im}.{name}"
+            if fk in self.consts and self._const_decl.get(fk, {}).get("pub"):
+                cands.append(fk)
+        if len(cands) == 1:
+            return cands[0]
+        if len(cands) > 1:
+            raise err(f"ambiguous constant {name!r}; qualify it with its module", node)
+        return None
 
     def _validate_type_refs(self, ty=None, node=None, type_params=()):
+        """Validate a type reference, normalizing named types to their
+        full (module-qualified) identity. Returns the normalized type."""
         if ty is None:
-            for s in self.structs.values():
+            for s in list(self.structs.values()):
                 for f in s["fields"]:
-                    self._validate_type_refs(f["ty"], f.get("default") and s["node"] or s["node"])
-            for e in self.enums.values():
-                for payload in e["variants"].values():
-                    for t in payload:
-                        self._validate_type_refs(t, e["node"])
-            return
+                    f["ty"] = self._validate_type_refs(f["ty"], s["node"], type_params)
+            for e in list(self.enums.values()):
+                nd = e["node"]
+                for v in nd["variants"]:
+                    v["payload"] = [self._validate_type_refs(t, nd, type_params)
+                                     for t in v["payload"]]
+                e["variants"] = {v["name"]: list(v["payload"])
+                                  for v in nd["variants"]}
+            return None
         kind = ty[0]
         if kind == "var":
             if ty[1] not in type_params:
                 raise err(f"unknown type variable {ty[1]!r}", node)
-            return
+            return ty
         if kind == "named":
-            if ty[1] not in self.structs and ty[1] not in self.enums:
-                raise err(f"unknown type {ty[1]!r}", node)
-            return
+            return ("named", self._resolve_named_type(ty[1], node))
         if kind in ("list", "option"):
-            self._validate_type_refs(ty[1], node, type_params)
-        elif kind == "result":
-            self._validate_type_refs(ty[1], node, type_params)
-            self._validate_type_refs(ty[2], node, type_params)
-        elif kind == "fn":
-            for p in ty[1]:
-                self._validate_type_refs(p, node, type_params)
-            self._validate_type_refs(ty[2], node, type_params)
-        elif kind == "tuple":
-            for e in ty[1]:
-                self._validate_type_refs(e, node, type_params)
+            return (kind, self._validate_type_refs(ty[1], node, type_params))
+        if kind == "result":
+            return ("result",
+                    self._validate_type_refs(ty[1], node, type_params),
+                    self._validate_type_refs(ty[2], node, type_params))
+        if kind == "fn":
+            return ("fn",
+                    tuple(self._validate_type_refs(p, node, type_params)
+                          for p in ty[1]),
+                    self._validate_type_refs(ty[2], node, type_params))
+        if kind == "tuple":
+            return ("tuple", tuple(self._validate_type_refs(e, node, type_params)
+                                    for e in ty[1]))
+        return ty
 
     def _register_consts(self):
         for prog in self.programs:
+            mod = prog.get("module")
             for decl in prog["decls"]:
                 if decl["kind"] != "const_decl":
                     continue
-                name = decl["name"]
+                decl["module"] = mod
+                decl.setdefault("pub", False)
+                short = decl["name"]
+                name = f"{mod}.{short}" if mod else short
                 if name in self.consts:
                     raise err(f"constant {name!r} is already declared", decl)
                 value = self._const_literal_value(decl["value"])
@@ -210,15 +365,17 @@ class Checker:
                 if ty == F64 and isinstance(value, int):
                     value = float(value)
                 elif ty == I64 and isinstance(value, float):
-                    raise err(f"constant {name!r}: expected i64, got f64", decl)
+                    raise err(f"constant {short!r}: expected i64, got f64", decl)
                 elif ty == STR and not isinstance(value, str):
-                    raise err(f"constant {name!r}: expected str", decl)
+                    raise err(f"constant {short!r}: expected str", decl)
                 elif ty == BOOL and not isinstance(value, bool):
-                    raise err(f"constant {name!r}: expected bool", decl)
+                    raise err(f"constant {short!r}: expected bool", decl)
                 elif ty not in (I64, F64, STR, BOOL):
-                    raise err(f"constant {name!r} must have a basic type "
+                    raise err(f"constant {short!r} must have a basic type "
                               f"(i64, f64, str, bool)", decl)
                 self.consts[name] = (ty, value)
+                self._const_decl[name] = decl
+                decl["full_name"] = name
 
     def _const_literal_value(self, node):
         kind = node["kind"]
@@ -237,30 +394,43 @@ class Checker:
         raise err("constant initializer must be a literal", node)
 
     def _register_fns(self):
+        mains = []
         for prog in self.programs:
+            mod = prog.get("module")
             for decl in prog["decls"]:
                 if decl["kind"] != "fn_decl":
                     continue
-                name = decl["name"]
-                if name in self.fns:
-                    raise err(f"function {name!r} is already declared", decl)
-                if "." in name:
-                    base, _ = name.split(".", 1)
-                    if base not in self.structs:
+                decl["module"] = mod
+                decl["imports"] = list(prog.get("imports") or [])
+                decl.setdefault("pub", False)
+                short = decl["name"]
+                full = f"{mod}.{short}" if mod else short
+                if full in self.fns:
+                    raise err(f"function {full!r} is already declared", decl)
+                if "." in short:
+                    base = short.split(".", 1)[0]
+                    tfull = f"{mod}.{base}" if mod else base
+                    if tfull not in self.structs:
                         raise err(
-                            f"method {name!r}: {base!r} is not a struct type "
-                            f"(methods attach to structs in v0.1)", decl)
-                    # Zero-parameter dotted decls are associated constructors
-                    # (e.g. StrMap.new()); receiver is only required on
-                    # value-receiver dot calls, enforced at the call site.
-                for tp in decl["type_params"]:
-                    pass
+                            f"method {short!r}: {base!r} is not a struct type "
+                            f"in module {mod!r} (methods attach to structs "
+                            f"in their own module in v0.1)", decl)
                 for p in decl["params"]:
-                    self._validate_type_refs(p["ty"], decl, tuple(decl["type_params"]))
+                    p["ty"] = self._validate_type_refs(
+                        p["ty"], decl, tuple(decl["type_params"]))
                 if decl["return_type"] is not None:
-                    self._validate_type_refs(decl["return_type"], decl,
-                                             tuple(decl["type_params"]))
-                self.fns[name] = decl
+                    decl["return_type"] = self._validate_type_refs(
+                        decl["return_type"], decl, tuple(decl["type_params"]))
+                decl["full_name"] = full
+                decl["name"] = full
+                self.fns[full] = decl
+                self.modules.setdefault(mod, {"types": {}, "prog": prog})
+                self.modules[mod].setdefault("fns", {})[short] = decl
+                if "." not in short and short == "main":
+                    mains.append(decl)
+        if len(mains) > 1:
+            raise err("multiple `main` functions (one per program)", mains[1])
+        self.entry_name = mains[0]["name"] if mains else None
 
     # ------------------------------------------------------------------
     # Function-body checking
@@ -276,6 +446,8 @@ class Checker:
             "loop_stack": [],  # list of lists of break types
             "arena_stack": [],  # [{boundary: Scope, loop_depth: int}]
             "authoritative": authoritative,
+            "module": decl.get("module"),
+            "imports": list(decl.get("imports") or []),
         }
         prev, self._ctx = self._ctx, ctx
         env = Scope()
@@ -393,6 +565,17 @@ class Checker:
     # conservatively forbids escapes: no `return`/`break`/`continue`
     # crossing the boundary, no storing arena-local values into
     # outer variables/containers, no passing them as ref/mutref args.
+    def _dotted_path(self, node):
+        """['a', 'b', 'C'] for a pure name/field chain a.b.C, else None."""
+        parts = []
+        while isinstance(node, dict) and node.get("kind") == "field":
+            parts.append(node["name"])
+            node = node["receiver"]
+        if isinstance(node, dict) and node.get("kind") == "name":
+            parts.append(node["name"])
+            return list(reversed(parts))
+        return None
+
     def _arena_top(self):
         if not self._ctx:
             return None
@@ -462,8 +645,8 @@ class Checker:
         if kind == "let":
             if node.get("ann_ty") is not None:
                 declared = node["ann_ty"]
-                self._validate_type_refs(declared, node,
-                                         tuple(self._ctx["type_params"]))
+                declared = self._validate_type_refs(
+                    declared, node, tuple(self._ctx["type_params"]))
                 declared = substitute(declared, self._ctx["subst"])
                 actual = self.check_expr(node["init"], env, expected=declared)
                 self._expect(node["init"], declared, actual)
@@ -686,10 +869,12 @@ class Checker:
                 raise err(f"use of moved value {name!r} "
                           f"(it was moved earlier; use `.clone()` to copy)", node)
             return info.ty
-        if name in self.consts:
-            return self.consts[name][0]
-        if name in self.fns:
-            decl = self.fns[name]
+        cfull = self._resolve_const_name(name, node)
+        if cfull is not None:
+            node["resolved"] = {"kind": "const", "name": cfull}
+            return self.consts[cfull][0]
+        decl = self._resolve_fn_name(name, node)
+        if decl is not None:
             if decl["type_params"]:
                 raise err(f"generic function {name!r} cannot be used as a value "
                           f"in v0.1 (call it with concrete arguments)", node)
@@ -698,10 +883,11 @@ class Checker:
                           f"be used as a value in v0.1 (call it directly)", node)
             params = tuple(substitute(p["ty"], self._ctx["subst"])
                            for p in decl["params"])
-            ret = self.fn_returns.get(name)
+            ret = self.fn_returns.get(decl["name"])
             if ret is None:
                 ret = (substitute(decl["return_type"], self._ctx["subst"])
                        if decl["return_type"] is not None else UNKNOWN)
+            node["resolved"] = {"kind": "fn", "name": decl["name"]}
             return ("fn", params, ret)
         if name in BUILTIN_FNS:
             return ("builtin", name)
@@ -720,7 +906,12 @@ class Checker:
                 node["resolved"] = {"kind": "ctor", "enum": expected[1],
                                     "variant": name}
                 return expected
-        if name in self.structs or name in self.enums or name in ("Option", "Result"):
+        tfull = self._resolve_type_name_quiet(name, node)
+        if tfull is not None:
+            node["resolved"] = {"kind": "typename", "name": tfull}
+            return ("typename", tfull)
+        if name in ("Option", "Result"):
+            node["resolved"] = {"kind": "typename", "name": name}
             return ("typename", name)
         # A variant constructor name used bare (e.g. Ok/Err/Some needs args):
         if name in ("Some", "Ok", "Err"):
@@ -785,6 +976,16 @@ class Checker:
 
     def _expr_struct_lit(self, node, env, expected):
         tname = node["type_name"]
+        if tname not in self.structs:
+            full = self._resolve_type_name_quiet(tname, node)
+            if full is not None and full in self.structs:
+                self._check_type_access(full, node)
+                node["type_name"] = full
+                tname = full
+            elif tname in self.structs or tname in self.enums:
+                self._check_type_access(tname, node)
+        else:
+            self._check_type_access(tname, node)
         spec = self.structs.get(tname)
         if spec is None:
             if tname in self.enums:
@@ -1126,7 +1327,18 @@ class Checker:
                 variants = self.enums[scrut_ty[1]]["variants"]
                 if variant not in variants:
                     raise err(f"{scrut_ty[1]} has no variant {variant!r}", pat)
-                if type_name not in (None, scrut_ty[1]):
+                pmod = pat.get("module")
+                if pmod is not None and type_name is not None:
+                    type_name = f"{pmod}.{type_name}"
+                    if type_name != scrut_ty[1]:
+                        raise err(f"pattern type {type_name!r} does not match "
+                                  f"scrutinee {scrut_ty[1]}", pat)
+                    self._check_type_access(type_name, pat)
+                elif type_name is not None and "." not in type_name:
+                    if type_name != scrut_ty[1].split(".")[-1]:
+                        raise err(f"pattern type {type_name!r} does not match "
+                                  f"scrutinee {scrut_ty[1]}", pat)
+                elif type_name is not None and type_name != scrut_ty[1]:
                     raise err(f"pattern type {type_name!r} does not match "
                               f"scrutinee {scrut_ty[1]}", pat)
                 payload_tys = variants[variant]
@@ -1209,8 +1421,9 @@ class Checker:
                     node["param_tys"] = list(fty[1])
                     return self._call_fn_type(node, env, fty, args)
                 raise err(f"{fname!r} is not callable", node)
-            if fname in self.fns:
-                decl = self.fns[fname]
+            decl = self._resolve_fn_name(fname, func)
+            if decl is not None:
+                pass
             elif fname in self.consts:
                 raise err(f"constant {fname!r} is not callable", node)
             elif fname in BUILTIN_FNS:
@@ -1222,18 +1435,29 @@ class Checker:
             else:
                 raise err(f"unknown function {fname!r}", func)
         elif func["kind"] == "field":
-            recv = func["receiver"]
-            if recv["kind"] == "name" and recv["name"] in self.structs:
-                full = f"{recv['name']}.{func['name']}"
+            path = self._dotted_path(func)
+            if path is not None and env.find(path[0]) is None:
+                full = ".".join(path)
                 if full in self.fns:
                     decl = self.fns[full]
-                else:
-                    raise err(f"type {recv['name']!r} has no method "
-                              f"{func['name']!r}", func)
-            else:
-                raise err("only named functions and type-qualified calls can be "
-                          "called directly in v0.1 (methods use dot syntax "
-                          "on values)", func)
+                    self._check_decl_access(decl, func, f"function {full!r}")
+            if decl is None:
+                recv = func["receiver"]
+                if recv["kind"] == "name" and env.find(recv["name"]) is None:
+                    tfull = self._resolve_type_name_quiet(recv["name"], func)
+                    if tfull is not None and tfull in self.structs:
+                        full = f"{tfull}.{func['name']}"
+                        if full in self.fns:
+                            decl = self.fns[full]
+                            self._check_decl_access(decl, func,
+                                                    f"function {full!r}")
+                        else:
+                            raise err(f"type {recv['name']!r} has no method "
+                                      f"{func['name']!r}", func)
+                if decl is None:
+                    raise err("only named functions and type-qualified calls can be "
+                              "called directly in v0.1 (methods use dot syntax "
+                              "on values)", func)
         else:
             fty = self.check_expr(func, env)
             if fty[0] == "fn":
@@ -1263,8 +1487,11 @@ class Checker:
                 if expected is not None and expected[0] == "result":
                     return self._resolve_ctor(node, env, expected, variant, args)
                 raise err("`Result.Ok/Err` needs an annotated expected type", node)
-            if enum_name in self.enums and variant in self.enums[enum_name]["variants"]:
-                return self._resolve_ctor(node, env, named(enum_name), variant, args)
+            efull = self._resolve_type_name_quiet(enum_name, node)
+            if efull is not None and efull in self.enums \
+                    and variant in self.enums[efull]["variants"]:
+                self._check_type_access(efull, node)
+                return self._resolve_ctor(node, env, named(efull), variant, args)
             return None
         if func["kind"] == "name":
             fname = func["name"]
@@ -1508,7 +1735,7 @@ class Checker:
                 raise err("lambda parameters cannot have defaults in v0.1",
                           node)
             if prm["ty"] is not None:
-                self._validate_type_refs(prm["ty"], node, type_params)
+                prm["ty"] = self._validate_type_refs(prm["ty"], node, type_params)
                 param_tys.append(substitute(prm["ty"], subst))
             elif exp_params is not None:
                 param_tys.append(exp_params[i])
@@ -1516,7 +1743,8 @@ class Checker:
                 raise err(f"lambda parameter {prm['name']!r} needs a type "
                           f"annotation (or an expected fn type)", node)
         if node.get("return_type") is not None:
-            self._validate_type_refs(node["return_type"], node, type_params)
+            node["return_type"] = self._validate_type_refs(
+                node["return_type"], node, type_params)
             ret_expected = substitute(node["return_type"], subst)
         else:
             ret_expected = exp_ret
@@ -1580,6 +1808,16 @@ class Checker:
                             for n, r in captures.items()]
         node["ret_ty"] = result
         return ("fn", tuple(param_tys), result)
+
+    def _preserve_instance(self, node):
+        """Carry generic-instance info from _check_decl_call's stamp
+        into a method stamp that replaces node["resolved"]."""
+        prev = node.get("resolved") or {}
+        keep = {}
+        if "instance" in prev:
+            keep["instance"] = prev["instance"]
+            keep["type_args"] = prev.get("type_args")
+        return keep
 
     def _check_decl_call(self, node, env, decl, args, expected,
                          receiver_node=None, receiver_ty=None):
@@ -1697,6 +1935,27 @@ class Checker:
         # Type-qualified constructor/method through a type name
         # (e.g. Shape.Circle(1.0)) parses as a method on a name node.
         recv_node = node["receiver"]
+        path = self._dotted_path(recv_node)
+        if path is not None and env.find(path[0]) is None \
+                and (len(path) >= 2 or path[0] in self.modules):
+            full = ".".join(path + [name])
+            if full in self.fns:
+                decl = self.fns[full]
+                self._check_decl_access(decl, node, f"function {full!r}")
+                ret = self._check_decl_call(node, env, decl, args, expected)
+                node["resolved"] = {"kind": "method", "name": name, "fn": full,
+                                    "mode": decl["params"][0]["mode"]
+                                    if decl["params"] else "own",
+                                    "typename": True,
+                                    **self._preserve_instance(node)}
+                return ret
+            tname = ".".join(path)
+            if tname in self.enums and name in self.enums[tname]["variants"]:
+                self._check_type_access(tname, node)
+                return self._resolve_ctor(node, env, named(tname), name, args)
+            if path[0] in self.modules or tname in self.structs \
+                    or tname in self.enums:
+                raise err(f"{tname!r} has no member {name!r}", node)
         ctor = self._try_type_ctor_method(node, env, expected, recv_node, name, args)
         if ctor is not None:
             return ctor
@@ -1728,6 +1987,7 @@ class Checker:
                     node["fn_ty"] = fty
                     return fty[2]
                 raise err(f"{recv_ty[1]} has no method {name!r}", node)
+            self._check_decl_access(decl, node, f"method {full!r}")
             mode = decl["params"][0]["mode"] if decl["params"] else "own"
             if mode == "mutref":
                 self._require_mutable_root(recv_node, env, node,
@@ -1739,7 +1999,8 @@ class Checker:
                                         receiver_node=recv_node,
                                         receiver_ty=recv_ty)
             node["resolved"] = {"kind": "method", "name": name, "fn": full,
-                                "mode": mode}
+                                "mode": mode,
+                                **self._preserve_instance(node)}
             return ret
         if recv_ty[0] == "list":
             return self._list_method(node, env, recv_ty, name, args)
@@ -1763,14 +2024,20 @@ class Checker:
                 {"kind": "field", "receiver": recv_node, "name": name,
                  "line": node["line"], "col": node["col"], "file": node.get("file")},
                 args)
-        if tname in self.enums and name in self.enums[tname]["variants"]:
-            return self._resolve_ctor(node, env, named(tname), name, args)
-        if tname in self.structs:
-            full = f"{tname}.{name}"
+        tfull = self._resolve_type_name_quiet(tname, node)
+        if tfull is not None and tfull in self.enums \
+                and name in self.enums[tfull]["variants"]:
+            self._check_type_access(tfull, node)
+            return self._resolve_ctor(node, env, named(tfull), name, args)
+        if tfull is not None and tfull in self.structs:
+            full = f"{tfull}.{name}"
             if full in self.fns:
+                self._check_decl_access(self.fns[full], node,
+                                        f"function {full!r}")
                 ret = self._check_decl_call(node, env, self.fns[full], args, expected)
                 node["resolved"] = {"kind": "method", "name": name, "fn": full,
-                                    "mode": "own", "typename": True}
+                                    "mode": "own", "typename": True,
+                                    **self._preserve_instance(node)}
                 return ret
             raise err(f"type {tname!r} has no method {name!r}", node)
         return None
@@ -1981,6 +2248,35 @@ class Checker:
                   f"unwrap_or, unwrap)", node)
 
     def _expr_field(self, node, env, expected):
+        recv = node["receiver"]
+        path = self._dotted_path(recv)
+        if path and env.find(path[0]) is None:
+            modname = ".".join(path)
+            if modname in self.modules:
+                full = f"{modname}.{node['name']}"
+                if full in self.consts:
+                    self._check_decl_access(self._const_decl.get(full, {}),
+                                            node, f"constant {full!r}")
+                    node["resolved"] = {"kind": "const", "name": full}
+                    return self.consts[full][0]
+            if modname in self.enums:
+                variants = self.enums[modname]["variants"]
+                if node["name"] not in variants:
+                    raise err(f"{modname} has no variant {node['name']!r} "
+                              f"(variants: {', '.join(variants)})", node)
+                self._check_type_access(modname, node)
+                recv["resolved"] = {"kind": "typename", "name": modname}
+                recv["ty"] = ("typename", modname)
+                if variants[node["name"]]:
+                    node["resolved"] = {"kind": "ctorref", "enum": modname,
+                                        "variant": node["name"]}
+                    return ("enumctor", modname, node["name"])
+                node["resolved"] = {"kind": "ctor", "enum": modname,
+                                    "variant": node["name"]}
+                return named(modname)
+            if modname in self.modules:
+                raise err(f"module {modname!r} has no member "
+                          f"{node['name']!r}", node)
         recv_ty = self.check_expr(node["receiver"], env)
         name = node["name"]
         if recv_ty == UNKNOWN:

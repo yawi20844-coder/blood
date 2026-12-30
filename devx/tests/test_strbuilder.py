@@ -55,6 +55,7 @@ class StrbConformanceMixin:
 class TestStrBuilderConformance(StrbConformanceMixin, unittest.TestCase):
     def test_builder_basic_and_reuse(self):
         src = """
+import std.strb
 fn main() -> void {
     let mut b = Builder.new()
     b.push_str("hello")
@@ -71,6 +72,7 @@ fn main() -> void {
 
     def test_builder_empty(self):
         src = """
+import std.strb
 fn main() -> void {
     print("[" + Builder.new().to_string() + "]")
 }
@@ -79,6 +81,7 @@ fn main() -> void {
 
     def test_builder_many_fragments(self):
         src = """
+import std.strb
 fn main() -> void {
     let mut b = Builder.new()
     let mut i: i64 = 0
@@ -105,6 +108,7 @@ fn main() -> void {
 
     def test_strx_helpers_still_correct(self):
         src = """
+import std.strx
 fn main() -> void {
     print(join_strs(["x", "y", "z"], "-"))
     print(join_strs(["one"], "-"))

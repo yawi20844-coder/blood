@@ -1,5 +1,28 @@
 # DEVX Changelog
 
+## 0.7.0 — 2026-12-30 (modules: `module` / `import` / `pub`)
+
+- Language: real namespaces on both backends. Every top-level
+  declaration has a full dotted identity (`util.Point`,
+  `util.double`); `module a.b` names a file's namespace, `import`
+  brings a module's `pub` API into scope (qualified or bare,
+  unambiguous names), and non-`pub`/un-imported cross-module
+  access is a checker error with a corrective hint. Entry point =
+  the unique bare `main`, wherever it lives.
+- Driver: imports auto-load breadth-first (cycle-safe, de-duped):
+  sibling dotted paths (`a/b.devx`, `a/b/main.devx`), ancestor
+  directories, then the flat stdlib dir (`std.strb` ->
+  `stdlib/strb.devx`). Files found by import may omit `module`;
+  a mismatched declaration is a load error.
+- Stdlib + examples migrated: all 7 stdlib modules declare their
+  API `pub`; `examples/project` and the `devx.toml` format now
+  rely on imports alone (entry-only sources).
+- Fixes with regression tests: type-qualified generic calls lost
+  their specialization name in the C backend; private methods were
+  callable cross-module on values; `.Variant(...)` ctor shorthand
+  now works in the C backend (was interpreter-only).
+- Tests: 147 -> 163.
+
 ## 0.6.0 — 2026-12-30 (arena runtime + scoped arena blocks)
 
 - Runtime: the C backend's leak-everything malloc policy is

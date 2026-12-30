@@ -172,6 +172,11 @@ def promote(a, b):
     return None
 
 
+def sanitize(name):
+    """Map a (possibly module-qualified) DEVX name to a C identifier."""
+    return name.replace(".", "_")
+
+
 def mangle(ty):
     """A C-identifier-safe encoding of a type (for backend symbol names)."""
     kind = ty[0]
@@ -194,7 +199,7 @@ def mangle(ty):
     if kind == "tuple":
         return "tuple_" + "_".join(mangle(e) for e in ty[1])
     if kind == "named":
-        return ty[1]
+        return sanitize(ty[1])
     if kind == "var":
         return ty[1]
     if kind == "fn":

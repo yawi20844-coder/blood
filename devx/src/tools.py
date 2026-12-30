@@ -493,8 +493,8 @@ def test_main(argv):
         if key == decl["name"]:
             by_name[decl["name"]] = decl
     tests = sorted(
-        name for name, decl in by_name.items()
-        if name.startswith("test_") and "." not in name
+        nm for nm, decl in by_name.items()
+        if nm.rsplit(".", 1)[-1].startswith("test_")
         and not decl.get("type_params")
         and not [p for p in decl["params"] if p["default"] is None])
     if name_filter is not None:
@@ -514,23 +514,23 @@ def test_main(argv):
             result = interp.call_function(by_name[name], [], None)
         except DebugQuit:
             failed += 1
-            print(f"{name} ... FAIL (debugger quit)")
+            print(f"{name.rsplit('.', 1)[-1]} ... FAIL (debugger quit)")
             continue
         except DevxError as exc:
             failed += 1
-            print(f"{name} ... FAIL ({exc})")
+            print(f"{name.rsplit('.', 1)[-1]} ... FAIL ({exc})")
             continue
         except Exception as exc:
             failed += 1
-            print(f"{name} ... ERROR ({type(exc).__name__}: {exc})")
+            print(f"{name.rsplit('.', 1)[-1]} ... ERROR ({type(exc).__name__}: {exc})")
             continue
         if (isinstance(result, int) and not isinstance(result, bool)
                 and result != 0):
             failed += 1
-            print(f"{name} ... FAIL (returned {result})")
+            print(f"{name.rsplit('.', 1)[-1]} ... FAIL (returned {result})")
         else:
             passed += 1
-            print(f"{name} ... ok")
+            print(f"{name.rsplit('.', 1)[-1]} ... ok")
     print(f"{passed} passed, {failed} failed")
     return 1 if failed else 0
 

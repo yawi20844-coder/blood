@@ -3,7 +3,7 @@ module std.strx
 // Include by listing the file: devxc run prog.devx stdlib/strx.devx
 
 /// Join a list of strings with a separator (linear time: one join).
-fn join_strs(xs: [str], sep: str) -> str {
+pub fn join_strs(xs: [str], sep: str) -> str {
     let mut parts: [str] = []
     let mut first = true
     for x in xs {
@@ -15,7 +15,7 @@ fn join_strs(xs: [str], sep: str) -> str {
 }
 
 /// Split text on spaces, dropping empty pieces (whitespace-ish split).
-fn split_words(text: str) -> [str] {
+pub fn split_words(text: str) -> [str] {
     let mut words: [str] = []
     for w in text.split(" ") {
         let t = w.trim()
@@ -25,7 +25,7 @@ fn split_words(text: str) -> [str] {
 }
 
 /// Count (possibly overlapping, codepoint-based) occurrences of sub.
-fn count_sub(text: str, sub: str) -> i64 {
+pub fn count_sub(text: str, sub: str) -> i64 {
     if sub.len() == 0 { return 0 }
     let mut count: i64 = 0
     let last = text.len() - sub.len()
@@ -39,7 +39,7 @@ fn count_sub(text: str, sub: str) -> i64 {
 }
 
 /// Reverse a string by codepoints (linear time: one join).
-fn reverse_str(s: str) -> str {
+pub fn reverse_str(s: str) -> str {
     let cs = s.chars()
     let mut parts: [str] = []
     let mut i = cs.len() - 1
@@ -51,14 +51,14 @@ fn reverse_str(s: str) -> str {
 }
 
 /// Pad on the left with spaces to the given codepoint width.
-fn pad_left(s: str, width: i64) -> str {
+pub fn pad_left(s: str, width: i64) -> str {
     let n = s.len()
     if n >= width { return s }
     " ".repeat(width - n) + s
 }
 
 /// Pad on the right with spaces to the given codepoint width.
-fn pad_right(s: str, width: i64) -> str {
+pub fn pad_right(s: str, width: i64) -> str {
     let n = s.len()
     if n >= width { return s }
     s + " ".repeat(width - n)

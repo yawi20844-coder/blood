@@ -18,7 +18,7 @@ from checker import Checker
 from diag import DevxError
 from parser import parse_source
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 HELP = """devxc — the DEVX compiler (v0.2).
 
@@ -42,15 +42,82 @@ Options:
 """
 
 
+def _stdlib_dir():
+    return os.path.normpath(os.path.join(os.path.dirname(
+        os.path.abspath(__file__)), "..", "stdlib"))
+
+
+def _resolve_import(module, from_file):
+    """Find the file providing `module` (dotted) imported by from_file.
+
+    Search order: the importing file's directory (dotted path as a
+    directory tree, e.g. `a.b` -> `a/b.devx` or `a/b/main.devx`), then
+    each ancestor directory, then the built-in stdlib directory.
+    Returns a path or None.
+    """
+    rel = module.replace(".", os.sep)
+    segs = module.split(".")
+    cands = []
+    base = os.path.dirname(os.path.abspath(from_file)) if from_file else os.getcwd()
+    dirs = []
+    d = base
+    while True:
+        dirs.append(d)
+        parent = os.path.dirname(d)
+        if parent == d:
+            break
+        d = parent
+    dirs.append(_stdlib_dir())
+    for dd in dirs:
+        cands.append(os.path.join(dd, rel + ".devx"))
+        cands.append(os.path.join(dd, rel, segs[-1] + ".devx"))
+        cands.append(os.path.join(dd, rel, "main.devx"))
+    # Flat stdlib directory: `import std.strb` -> stdlib/strb.devx
+    cands.append(os.path.join(_stdlib_dir(), segs[-1] + ".devx"))
+    for c in cands:
+        if os.path.isfile(c):
+            return c
+    return None
+
+
+def _load_one(path, want_module=None):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            source = fh.read()
+    except OSError as exc:
+        raise DevxError(f"cannot read {path!r}: {exc.strerror or exc}")
+    prog = parse_source(source, filename=path)
+    if want_module:
+        if prog.get("module") is None:
+            prog["module"] = want_module
+        elif prog["module"] != want_module:
+            raise DevxError(
+                f"{path!r}: imported as module {want_module!r} but the "
+                f"file declares `module {prog['module']}`")
+    return prog
+
+
 def load_programs(paths):
+    """Load explicit files plus everything reachable through `import`
+    declarations (breadth-first, cycle-safe, de-duplicated by path)."""
     programs = []
-    for path in paths:
-        try:
-            with open(path, "r", encoding="utf-8") as fh:
-                source = fh.read()
-        except OSError as exc:
-            raise DevxError(f"cannot read {path!r}: {exc.strerror or exc}")
-        programs.append(parse_source(source, filename=path))
+    seen = set()
+    queue = [(path, None) for path in paths]
+    while queue:
+        path, want = queue.pop(0)
+        rp = os.path.realpath(path)
+        if rp in seen:
+            continue
+        seen.add(rp)
+        prog = _load_one(path, want)
+        programs.append(prog)
+        for imp in (prog.get("imports") or []):
+            target = _resolve_import(imp, prog.get("file"))
+            if target is None:
+                raise DevxError(
+                    f"cannot resolve `import {imp}` from {prog.get('file')!r}: "
+                    f"expected {'/'.join(imp.split('.'))}.devx nearby or in stdlib")
+            queue.append((target, imp))
     return programs
 
 

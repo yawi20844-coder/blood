@@ -6,26 +6,26 @@ module std.collections
 //  str->i64 / i64-set versions with the same method shape.)
 
 /// A string-keyed map with i64 values (insertion-ordered keys).
-type StrMap {
+pub type StrMap {
     keys: [str],
     vals: [i64],
 }
 
-fn StrMap.new() -> StrMap => StrMap { keys: [], vals: [] }
+pub fn StrMap.new() -> StrMap => StrMap { keys: [], vals: [] }
 
-fn StrMap.len(ref m: StrMap) -> i64 => m.keys.len()
+pub fn StrMap.len(ref m: StrMap) -> i64 => m.keys.len()
 
-fn StrMap.get(ref m: StrMap, key: str) -> Option<i64> {
+pub fn StrMap.get(ref m: StrMap, key: str) -> Option<i64> {
     for i in 0..m.keys.len() {
         if m.keys[i] == key { return Option.Some(m.vals[i]) }
     }
     Option.None
 }
 
-fn StrMap.has(ref m: StrMap, key: str) -> bool =>
+pub fn StrMap.has(ref m: StrMap, key: str) -> bool =>
     m.get(key).is_some()
 
-fn StrMap.set(mut ref m: StrMap, key: str, value: i64) -> void {
+pub fn StrMap.set(mut ref m: StrMap, key: str, value: i64) -> void {
     for i in 0..m.keys.len() {
         if m.keys[i] == key {
             m.vals[i] = value
@@ -36,7 +36,7 @@ fn StrMap.set(mut ref m: StrMap, key: str, value: i64) -> void {
     m.vals.push(value)
 }
 
-fn StrMap.remove(mut ref m: StrMap, key: str) -> bool {
+pub fn StrMap.remove(mut ref m: StrMap, key: str) -> bool {
     let mut new_keys: [str] = []
     let mut new_vals: [i64] = []
     let mut removed = false
@@ -54,24 +54,24 @@ fn StrMap.remove(mut ref m: StrMap, key: str) -> bool {
 }
 
 /// A set of i64 values backed by a list.
-type IntSet {
+pub type IntSet {
     items: [i64],
 }
 
-fn IntSet.new() -> IntSet => IntSet { items: [] }
+pub fn IntSet.new() -> IntSet => IntSet { items: [] }
 
-fn IntSet.len(ref s: IntSet) -> i64 => s.items.len()
+pub fn IntSet.len(ref s: IntSet) -> i64 => s.items.len()
 
-fn IntSet.contains(ref s: IntSet, v: i64) -> bool =>
+pub fn IntSet.contains(ref s: IntSet, v: i64) -> bool =>
     s.items.contains(v)
 
-fn IntSet.add(mut ref s: IntSet, v: i64) -> bool {
+pub fn IntSet.add(mut ref s: IntSet, v: i64) -> bool {
     if s.items.contains(v) { return false }
     s.items.push(v)
     true
 }
 
-fn IntSet.remove(mut ref s: IntSet, v: i64) -> bool {
+pub fn IntSet.remove(mut ref s: IntSet, v: i64) -> bool {
     let mut kept: [i64] = []
     let mut removed = false
     for x in s.items {
@@ -85,4 +85,4 @@ fn IntSet.remove(mut ref s: IntSet, v: i64) -> bool {
     removed
 }
 
-fn IntSet.to_list(ref s: IntSet) -> [i64] => s.items.clone()
+pub fn IntSet.to_list(ref s: IntSet) -> [i64] => s.items.clone()

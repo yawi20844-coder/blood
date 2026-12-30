@@ -1,7 +1,13 @@
 module main
+
+import std.collections
+import std.strx
+import std.sortx
+import std.stats
+import std.mathx
+
 // ecosystem.devx — the standard library in action.
-// Run with the stdlib files listed, e.g.:
-//   devxc run examples/ecosystem.devx stdlib/collections.devx stdlib/strx.devx stdlib/sortx.devx stdlib/stats.devx stdlib/mathx.devx
+// Run: devxc run examples/ecosystem.devx   (imports load from stdlib/)
 
 fn main() -> void {
     // Collections: StrMap + IntSet

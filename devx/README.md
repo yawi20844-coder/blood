@@ -129,14 +129,15 @@ a working dual-backend compiler (Phases 0–2). v0.2.0 (same day) adds
 the ecosystem layer: assertions, a seven-module in-language stdlib,
 `--trace`/breakpoint debugging, `devx-test`, `devx-lint`, `devx-doc`,
 the `devx-lsp` language server, and an offline package registry —
-147 automated tests, with the ecosystem demo byte-identical across
+163 automated tests, with the ecosystem demo byte-identical across
 backends. It remains a bootstrap —
 the compiler itself is Python, the production backend targets C
 until LLVM is available (Phase 5), and async/GPU/incremental
 compilation are designed but not yet implemented (Phases 3–7;
 closures and the linear-time string builder landed in 0.3.0,
 tuples in 0.4.0, tuple/list `match` patterns in 0.5.0, and the
-arena runtime + scoped `arena {}` blocks in 0.6.0).
+arena runtime + scoped `arena {}` blocks in 0.6.0, and modules
+(`module`/`import`/`pub`) in 0.7.0).
 DEVX_BLOOD_PARITY.md tracks porting every Blood feature into DEVX. Self-hosting is the Phase-8 goal; DEVX does not
 claim it today. See [`DEVX_STATUS.md`](DEVX_STATUS.md).
 

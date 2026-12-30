@@ -238,6 +238,7 @@ fn main() -> void {
 
     def test_fnx_stdlib_higher_order(self):
         src = """
+import fnx
 fn main() -> void {
     let xs = [1, 2, 3, 4]
     print(map_i64(xs.clone(), fn(x: i64) -> i64 => x * 3))

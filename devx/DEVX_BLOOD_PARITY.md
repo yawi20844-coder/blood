@@ -31,6 +31,7 @@ toolchain (no clang/llvm in the sandbox; see `DEVX_ROADMAP.md` Phase 5)
 | Tuples `(A, B, ...)` | ✅ v0.4.0 |
 | Tuple patterns in `match` | ✅ v0.5.0 |
 | List/slice patterns `[h, ..t]`, `[..all]` | ✅ v0.5.0 |
+| Modules: `module`/`import`/`pub` namespaces | ✅ v0.7.0 |
 | Struct patterns in `match` | ⬜ Phase 6 |
 | Range patterns (`1..=5` as patterns) | ⬜ Phase 6 |
 | String interpolation `${...}` | ✅ v0.1 |
@@ -114,7 +115,7 @@ feature-by-feature in dependency order:
 
 1. **Phase 3 remainder:** ~~arena runtime~~ ✅ v0.6.0 → per-value
    freeing → `unsafe`/FFI design → `defer`
-2. **Phase 6:** modules/namespaces · struct+range patterns · Map/Set ·
+2. **Phase 6:** ~~modules/namespaces~~ ✅ v0.7.0 · struct+range patterns · Map/Set ·
    JSON derive MVP · io/fs (caps) · property testing
 3. **Phase 4:** incremental check/test cache · fuzz harness
 4. **Phase 7:** structured concurrency/async · effects/caps ·
@@ -127,4 +128,4 @@ feature-by-feature in dependency order:
 
 Landed so far via this program: closures + string builder (v0.3.0),
 tuples (v0.4.0), tuple/list `match` patterns (v0.5.0), arena runtime
-+ scoped `arena {}` blocks (v0.6.0).
++ scoped `arena {}` blocks (v0.6.0), modules (v0.7.0).

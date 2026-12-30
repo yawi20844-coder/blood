@@ -1,4 +1,5 @@
 # DEVX project file (v0.1 format).
+# `sources` is optional: with module imports, the entry file alone is
+# enough — everything reachable via `import` loads automatically.
 name = "devx-project-example"
 entry = "src/main.devx"
-sources = ["src/main.devx", "src/util.devx", "../../stdlib/mathx.devx"]

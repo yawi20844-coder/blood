@@ -1,10 +1,10 @@
-module project.util
-// Multi-file example: built together with main.devx by devx-build.
-// Symbols are program-global in v0.1 (namespaces arrive in Phase 3).
+module util
+// Multi-file example: imported by main.devx (`import util`).
+// Only `pub` declarations are reachable from other modules.
 
-fn greet_upper(name: str) -> str => "HELLO ${name.upper()}"
+pub fn greet_upper(name: str) -> str => "HELLO ${name.upper()}"
 
-fn sum_list(xs: [i64]) -> i64 {
+pub fn sum_list(xs: [i64]) -> i64 {
     let mut total = 0
     for x in xs {
         total = total + x

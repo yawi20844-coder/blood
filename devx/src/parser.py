@@ -84,39 +84,55 @@ class Parser:
                 parts.append(self.expect_ident("module name").value)
             module = ".".join(parts)
             self.skip_semis()
+        imports = []
         while self.peek().type != "EOF":
+            if self.at("import"):
+                self.advance()
+                iparts = [self.expect_ident("module name").value]
+                while self.match("."):
+                    iparts.append(self.expect_ident("module name").value)
+                imports.append(".".join(iparts))
+                self.skip_semis()
+                continue
             decls.append(self.parse_top_level())
             self.skip_semis()
         return {"kind": "program", "module": module, "decls": decls,
-                "file": self.filename}
+                "imports": imports, "file": self.filename}
 
     def parse_top_level(self):
         tok = self.peek()
-        value = tok.value if tok.type == "IDENT" else "" 
+        value = tok.value if tok.type == "IDENT" else ""
+        pub = False
+        if value == "pub":
+            self.advance()
+            pub = True
+            tok = self.peek()
+            value = tok.value if tok.type == "IDENT" else ""
         if value == "const":
-            return self.parse_const()
+            return self.parse_const(pub)
         if value == "type":
-            return self.parse_struct_decl()
+            return self.parse_struct_decl(pub)
         if value == "enum":
-            return self.parse_enum_decl()
+            return self.parse_enum_decl(pub)
         if value == "fn":
-            return self.parse_fn_decl()
+            return self.parse_fn_decl(pub)
         if value == "module":
             self.error("'module' must be the first declaration in a file", tok)
         self.error(
             f"expected a top-level declaration (const, type, enum, fn) but found {tok.describe()}",
             tok)
 
-    def parse_const(self):
+    def parse_const(self, pub=False):
         tok = self.advance()
         name = self.expect_ident("constant name")
         self.expect(":")
         ty = self.parse_type()
         self.expect("=")
         value = self.parse_expr()
-        return self._node("const_decl", tok, name=name.value, ty=ty, value=value)
+        return self._node("const_decl", tok, name=name.value, ty=ty,
+                          value=value, pub=pub)
 
-    def parse_struct_decl(self):
+    def parse_struct_decl(self, pub=False):
         tok = self.advance()  # 'type'
         name = self.expect_ident("type name")
         if self.at("<"):
@@ -138,9 +154,10 @@ class Parser:
             if not self.match(","):
                 break
         self.expect("}")
-        return self._node("struct_decl", tok, name=name.value, fields=fields)
+        return self._node("struct_decl", tok, name=name.value, fields=fields,
+                          pub=pub)
 
-    def parse_enum_decl(self):
+    def parse_enum_decl(self, pub=False):
         tok = self.advance()  # 'enum'
         name = self.expect_ident("type name")
         if self.at("<"):
@@ -164,9 +181,10 @@ class Parser:
             if not self.match(","):
                 break
         self.expect("}")
-        return self._node("enum_decl", tok, name=name.value, variants=variants)
+        return self._node("enum_decl", tok, name=name.value, variants=variants,
+                          pub=pub)
 
-    def parse_fn_decl(self):
+    def parse_fn_decl(self, pub=False):
         tok = self.advance()  # 'fn'
         parts = [self.expect_ident("function name").value]
         while self.match("."):
@@ -189,11 +207,13 @@ class Parser:
             expr = self.parse_expr()
             return self._node("fn_decl", tok, name=".".join(parts),
                               type_params=type_params, params=params,
-                              return_type=return_type, body=expr, body_is_expr=True)
+                              return_type=return_type, body=expr,
+                              body_is_expr=True, pub=pub)
         body = self.parse_block()
         return self._node("fn_decl", tok, name=".".join(parts),
                           type_params=type_params, params=params,
-                          return_type=return_type, body=body, body_is_expr=False)
+                          return_type=return_type, body=body,
+                          body_is_expr=False, pub=pub)
 
     def parse_params(self):
         self.expect("(")
@@ -326,6 +346,11 @@ class Parser:
                 return F64
             if name == "str":
                 return STR
+            parts = [name]
+            while self.match("."):
+                parts.append(self.expect_ident("type name").value)
+            if len(parts) > 1:
+                return named(".".join(parts))
             return ("var", name) if name.isupper() else named(name)
         self.error(f"expected a type but found {tok.describe()}", tok)
 
@@ -608,6 +633,18 @@ class Parser:
             return self._node("ctor_shorthand", tok, name=name.value, args=args)
 
         if tok.type == "IDENT":
+            # Qualified struct literal: `util.Point { x: 1 }`
+            _idx = 1
+            _segs = 1
+            while (self.peek(_idx).value == "."
+                   and self.peek(_idx + 1).type == "IDENT"):
+                _segs += 1
+                _idx += 2
+            if _segs > 1 and self.peek(_idx).value == "{" \
+                    and (self.peek(_idx + 1).value == "}"
+                         or (self.peek(_idx + 1).type == "IDENT"
+                             and self.peek(_idx + 2).value == ":")):
+                return self.parse_struct_literal()
             if (self.peek(1).value == "{"
                     and (self.peek(2).type == "IDENT" or self.peek(2).value == "}")
                     and (self.peek(2).value == "}"
@@ -620,6 +657,9 @@ class Parser:
 
     def parse_struct_literal(self):
         tok = self.advance()  # type name
+        _parts = [tok.value]
+        while self.match("."):
+            _parts.append(self.expect_ident("type name").value)
         self.expect("{")
         fields = []
         seen = set()
@@ -634,7 +674,8 @@ class Parser:
             if not self.match(","):
                 break
         self.expect("}")
-        return self._node("struct_lit", tok, type_name=tok.value, fields=fields)
+        return self._node("struct_lit", tok, type_name=".".join(_parts),
+                          fields=fields)
 
     def parse_if(self):
         tok = self.advance()  # 'if'
@@ -739,11 +780,9 @@ class Parser:
                     "line": tok.line, "col": tok.col}
         if tok.type == "IDENT":
             self.advance()
-            type_name = None
-            variant = tok.value
-            if self.match("."):
-                type_name = tok.value
-                variant = self.expect_ident("variant name").value
+            parts = [tok.value]
+            while self.match("."):
+                parts.append(self.expect_ident("variant name").value)
             subs = None
             if self.match("("):
                 subs = []
@@ -752,16 +791,24 @@ class Parser:
                     if not self.match(","):
                         break
                 self.expect(")")
-            if type_name is not None:
-                return {"kind": "enum", "type": type_name, "variant": variant,
-                        "patterns": subs, "line": tok.line, "col": tok.col,
-                        "file": self.filename}
-            if subs is not None:
-                return {"kind": "ctor", "name": variant, "variant": variant,
-                        "patterns": subs,
+            if len(parts) == 1:
+                if subs is not None:
+                    return {"kind": "ctor", "name": parts[0],
+                            "variant": parts[0], "patterns": subs,
+                            "line": tok.line, "col": tok.col,
+                            "file": self.filename}
+                return {"kind": "binding", "name": parts[0],
                         "line": tok.line, "col": tok.col, "file": self.filename}
-            return {"kind": "binding", "name": variant,
-                    "line": tok.line, "col": tok.col, "file": self.filename}
+            if len(parts) == 2:
+                return {"kind": "enum", "type": parts[0],
+                        "variant": parts[1], "patterns": subs,
+                        "line": tok.line, "col": tok.col,
+                        "file": self.filename}
+            if len(parts) >= 3:
+                return {"kind": "enum", "module": ".".join(parts[:-2]),
+                        "type": parts[-2], "variant": parts[-1],
+                        "patterns": subs, "line": tok.line,
+                        "col": tok.col, "file": self.filename}
         self.error(f"unexpected {tok.describe()} in pattern", tok)
 
 

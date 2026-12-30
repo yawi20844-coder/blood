@@ -175,10 +175,10 @@ def devx_str(v):
         return json.dumps(v, ensure_ascii=False)
     if isinstance(v, StructVal):
         inner = ", ".join(f"{k}: {devx_str(val)}" for k, val in v.fields.items())
-        return f"{v.type_name} {{ {inner} }}"
+        return f"{v.type_name.rsplit('.', 1)[-1]} {{ {inner} }}"
     if isinstance(v, EnumVal):
         label = v.variant if v.type_name in ("Option", "Result") \
-            else f"{v.type_name}.{v.variant}"
+            else f"{v.type_name.rsplit('.', 1)[-1]}.{v.variant}"
         if v.args:
             return f"{label}({', '.join(devx_str(a) for a in v.args)})"
         return label
@@ -257,6 +257,7 @@ def typename_of(v):
 class Interpreter:
     def __init__(self, info, program_args=None):
         self.info = info
+        self.entry = info.get("entry")
         self.structs = info["structs"]
         self.enums = info["enums"]
         self.fns = info["fns"]
@@ -273,7 +274,7 @@ class Interpreter:
 
     # -- entry -----------------------------------------------------------
     def run_main(self):
-        binding = self.global_env.find_binding("main")
+        binding = self.global_env.find_binding(self.entry or "main")
         if binding is None:
             raise DevxError("no `main` function found (a program needs `fn main()`)")
         return self.call_function(binding.value.decl, [], None)
@@ -399,6 +400,13 @@ class Interpreter:
 
     def eval_name(self, node, env):
         name = node["name"]
+        resolved = node.get("resolved") or {}
+        if resolved.get("kind") in ("fn", "const"):
+            b = self.global_env.find_binding(resolved["name"])
+            if b is not None:
+                return b.value
+        if resolved.get("kind") == "typename":
+            return TypeVal(resolved["name"])
         binding = env.find_binding(name)
         if binding is not None:
             return binding.value
@@ -609,6 +617,17 @@ class Interpreter:
         return EnumVal(enum_name, variant, args)
 
     def eval_field(self, node, env):
+        resolved = node.get("resolved") or {}
+        if resolved.get("kind") == "const":
+            b = self.global_env.find_binding(resolved["name"])
+            if b is not None:
+                return b.value
+        if resolved.get("kind") == "ctor":
+            return EnumVal(resolved["enum"], resolved["variant"], [])
+        if resolved.get("kind") == "ctorref":
+            return CtorVal(resolved["enum"], resolved["variant"])
+        if resolved.get("kind") == "typename":
+            return TypeVal(resolved["name"])
         receiver = self.eval(node["receiver"], env)
         name = node["name"]
         if isinstance(receiver, TypeVal):
@@ -731,6 +750,11 @@ class Interpreter:
         if resolved.get("kind") == "ctor":
             args = [self.eval(a, env) for a in node["args"]]
             return self._construct(resolved["enum"], resolved["variant"], args, node)
+        if resolved.get("kind") == "fn":
+            b = self.global_env.find_binding(resolved["name"])
+            if b is not None and isinstance(b.value, FnVal):
+                args = [self.eval(a, env) for a in node["args"]]
+                return self._call_value(b.value, args, node, env, func_node)
         func = self.eval(func_node, env)
         args = [self.eval(a, env) for a in node["args"]]
         return self._call_value(func, args, node, env, func_node)
@@ -905,6 +929,15 @@ class Interpreter:
 
     def eval_method(self, node, env):
         resolved = node.get("resolved") or {}
+        if resolved.get("kind") == "ctor":
+            args = [self.eval(a, env) for a in node["args"]]
+            return self._construct(resolved["enum"], resolved["variant"], args, node)
+        if resolved.get("kind") == "method" and resolved.get("typename"):
+            b = self.global_env.find_binding(resolved["fn"])
+            if b is not None and isinstance(b.value, FnVal):
+                args = [self.eval(a, env) for a in node["args"]]
+                return self.call_function(b.value.decl, args, node,
+                                          param_tys=node.get("param_tys"))
         if resolved.get("kind") == "fnvalue-field":
             recv = self.eval(node["receiver"], env)
             func = recv.fields[node["name"]]

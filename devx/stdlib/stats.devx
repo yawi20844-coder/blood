@@ -4,7 +4,7 @@ module std.stats
 // return 0.0 for empty lists (documented, deterministic).
 // Include by listing the file: devxc run prog.devx stdlib/stats.devx
 
-fn sum_f64(xs: [f64]) -> f64 {
+pub fn sum_f64(xs: [f64]) -> f64 {
     let mut total = 0.0
     for x in xs {
         total = total + x
@@ -12,12 +12,12 @@ fn sum_f64(xs: [f64]) -> f64 {
     total
 }
 
-fn mean_f64(xs: [f64]) -> f64 {
+pub fn mean_f64(xs: [f64]) -> f64 {
     if xs.len() == 0 { return 0.0 }
     sum_f64(xs.clone()) / float(xs.len())
 }
 
-fn variance_f64(xs: [f64]) -> f64 {
+pub fn variance_f64(xs: [f64]) -> f64 {
     if xs.len() == 0 { return 0.0 }
     let m = mean_f64(xs.clone())
     let mut acc = 0.0
@@ -28,14 +28,14 @@ fn variance_f64(xs: [f64]) -> f64 {
     acc / float(xs.len())
 }
 
-fn stddev_f64(xs: [f64]) -> f64 => sqrt(variance_f64(xs.clone()))
+pub fn stddev_f64(xs: [f64]) -> f64 => sqrt(variance_f64(xs.clone()))
 
-fn min_f64(xs: [f64]) -> f64 {
+pub fn min_f64(xs: [f64]) -> f64 {
     if xs.len() == 0 { return 0.0 }
     min(xs.clone())
 }
 
-fn max_f64(xs: [f64]) -> f64 {
+pub fn max_f64(xs: [f64]) -> f64 {
     if xs.len() == 0 { return 0.0 }
     max(xs.clone())
 }

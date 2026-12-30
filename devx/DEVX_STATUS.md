@@ -1,6 +1,6 @@
 # DEVX Status
 
-Last updated: 2026-12-30 (milestones: Phases 0–2 bootstrap + ecosystem layer v0.2.0 + closures/string builder v0.3.0 + tuples v0.4.0 + patterns v0.5.0 + arena v0.6.0).
+Last updated: 2026-12-30 (milestones: Phases 0–2 bootstrap + ecosystem layer v0.2.0 + closures/string builder v0.3.0 + tuples v0.4.0 + patterns v0.5.0 + arena v0.6.0 + modules v0.7.0).
 
 ## Phase status
 
@@ -12,7 +12,7 @@ Last updated: 2026-12-30 (milestones: Phases 0–2 bootstrap + ecosystem layer v
 | 3 Memory & safety | 🔨 In progress | ownership/immutability done; arena runtime + scoped `arena {}` blocks done (v0.6.0); partial/borrow refinement + unsafe/FFI pending |
 | 4 Performance | ⬜ Not started | bench harness exists; incremental/parallel pending |
 | 5 Production (LLVM) | ⛔ Blocked | no clang/llvm in sandbox |
-| 6 Ecosystem | 🔨 In progress | test/lint/doc/LSP/registry/debug + 7-module stdlib done (v0.2.0); closures + string builder + tuples + tuple/list patterns done (v0.3.0–0.5.0); async/modules still pending (§13 of spec); full backlog in `DEVX_BLOOD_PARITY.md` |
+| 6 Ecosystem | 🔨 In progress | test/lint/doc/LSP/registry/debug + 7-module stdlib done (v0.2.0); closures + string builder + tuples + tuple/list patterns done (v0.3.0–0.5.0); modules done (v0.7.0); async still pending (§13 of spec); full backlog in `DEVX_BLOOD_PARITY.md` |
 | 7 Advanced computing | ⬜ Not started | async/GPU designed, not implemented |
 | 8 Self-hosting | ⬜ Not started | bootstrap is Python; port is staged work |
 | 9 Stabilization | ⬜ Not started | |
@@ -140,10 +140,18 @@ Run: `python3 -m unittest discover -s tests -t tests` inside `devx/`.
     Copy-typed results may be assigned out. Per-value freeing is
     still future work (the arena rewinds whole regions).
 
+13. Modules (v0.7.0) v1 limits: `pub` is enforced on qualified and
+    bare resolution, but there is no re-export/`pub use`, no
+    glob imports, and methods attach only to structs in their own
+    module. `devx-lsp` checks open buffers only (no import
+    auto-load). Qualified function-as-value (`let f = util.f`) is
+    not supported; call it or bind a same-module alias.
+
 ## Next milestone (Phases 3+4; ecosystem follow-ups inline)
 
-Ecosystem follow-ups before/alongside Phase 3: modules are the
-largest remaining language gap (full list in DEVX_BLOOD_PARITY.md);
+Ecosystem follow-ups before/alongside Phase 3: struct/range
+patterns are the largest remaining language gap (full list in
+DEVX_BLOOD_PARITY.md);
 native-backend debug
 info (dev-backend debugger only today); `devx-lsp` rename/rename-symbol and
 multi-root workspaces.
@@ -151,11 +159,12 @@ multi-root workspaces.
 1. ~~Arena runtime~~ ✅ landed v0.6.0 (bump arena + scoped blocks);
    ownership-driven per-value freeing for lists/strings next.
 2. ~~List patterns~~ ✅ landed v0.5.0 (tuple/list patterns).
-3. Modules with namespaces/imports — largest remaining language gap.
-3. Incremental `devxc check` cache (per-function, content-hashed)
+3. ~~Modules with namespaces/imports~~ ✅ landed v0.7.0
+   (`module`/`import`/`pub`, CLI auto-load; LSP still per-file).
+4. Incremental `devxc check` cache (per-function, content-hashed)
    with measured speedup on the examples/project.
-4. Parser fuzzer harness with seed corpus from `examples/`.
-5. Rival benchmark implementations (identical algorithms) once
+5. Parser fuzzer harness with seed corpus from `examples/`.
+6. Rival benchmark implementations (identical algorithms) once
    toolchains permit; Blood first (needs Clang 16+ install).
 
 Acceptance: new behavior lands with tests; conformance stays

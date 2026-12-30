@@ -8,27 +8,27 @@ module std.strb
 // via the str_join builtin:
 
 /// Growable string builder: append fragments, then `to_string()` once.
-type Builder {
+pub type Builder {
     parts: [str],
 }
 
 /// Creates an empty builder.
-fn Builder.new() -> Builder {
+pub fn Builder.new() -> Builder {
     Builder { parts: [] }
 }
 
 /// Appends a fragment without copying anything accumulated so far.
-fn Builder.push_str(mut ref b: Builder, s: str) -> void {
+pub fn Builder.push_str(mut ref b: Builder, s: str) -> void {
     b.parts.push(s)
 }
 
 /// The number of fragments appended so far.
-fn Builder.len(ref b: Builder) -> i64 {
+pub fn Builder.len(ref b: Builder) -> i64 {
     b.parts.len()
 }
 
 /// Joins all fragments into one string in linear time. The builder is
 /// borrowed (not consumed), so it can keep being appended to afterwards.
-fn Builder.to_string(ref b: Builder) -> str {
+pub fn Builder.to_string(ref b: Builder) -> str {
     str_join(b.parts)
 }

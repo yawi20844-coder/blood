@@ -70,8 +70,9 @@ documentation alone. Current status is maintained in
       `devx-fmt` (indentation formatter).
 - [ ] Stdlib growth: collections (Map/Set), text algorithms,
       time, logging, tested crypto via audited external code.
-- [ ] Modules with namespaces/imports; package registry with
-      checksums/signing (offline-first mirror design).
+- [x] Modules with namespaces/imports (`module`/`import`/`pub`,
+      v0.7.0); package registry with checksums/signing
+      (offline-first mirror design) still pending.
 - [ ] `devx-lsp`, `devx-debug`, `devx-test`, `devx-bench`,
       `devx-doc`, `devx-lint` as real tools (not stubs).
 

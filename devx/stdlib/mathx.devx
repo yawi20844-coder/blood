@@ -3,13 +3,13 @@ module std.mathx
 // Include in a build by listing the file, e.g.:
 //   devxc run examples/project/src/main.devx examples/project/src/util.devx stdlib/mathx.devx
 
-fn clamp_i64(x: i64, lo: i64, hi: i64) -> i64 {
+pub fn clamp_i64(x: i64, lo: i64, hi: i64) -> i64 {
     if x < lo { return lo }
     if x > hi { return hi }
     x
 }
 
-fn factorial(n: i64) -> i64 {
+pub fn factorial(n: i64) -> i64 {
     let mut result = 1
     let mut i = 2
     while i <= n {
@@ -19,7 +19,7 @@ fn factorial(n: i64) -> i64 {
     result
 }
 
-fn gcd(a0: i64, b0: i64) -> i64 {
+pub fn gcd(a0: i64, b0: i64) -> i64 {
     let mut a = a0
     let mut b = b0
     while b != 0 {
@@ -32,7 +32,7 @@ fn gcd(a0: i64, b0: i64) -> i64 {
 
 /// Integer power (exp must be >= 0; a negative exponent is a
 /// runtime error via the same rule as the `**` operator).
-fn pow_i64(base: i64, exp: i64) -> i64 {
+pub fn pow_i64(base: i64, exp: i64) -> i64 {
     let mut result = 1
     let mut i = 0
     while i < exp {
@@ -44,7 +44,7 @@ fn pow_i64(base: i64, exp: i64) -> i64 {
 
 /// Floor of the square root for n >= 0 (binary search).
 /// For n < 0 the result is 0 (documented clamp).
-fn isqrt_i64(n: i64) -> i64 {
+pub fn isqrt_i64(n: i64) -> i64 {
     if n <= 0 { return 0 }
     let mut lo = 1
     let mut hi = n
@@ -63,7 +63,7 @@ fn isqrt_i64(n: i64) -> i64 {
 }
 
 /// -1, 0, or 1.
-fn sign_i64(x: i64) -> i64 {
+pub fn sign_i64(x: i64) -> i64 {
     if x < 0 { return -1 }
     if x > 0 { return 1 }
     0

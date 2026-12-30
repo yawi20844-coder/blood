@@ -27,9 +27,27 @@ below overclaims.
 
 ## 2. Program structure
 
-A file is: optional `module a.b.c` (first, informational in v0.1 —
-multi-file programs merge into one symbol table; namespaced
-resolution is **[Phase 3]**), then declarations:
+A file is: optional `module a.b.c` naming the file's namespace
+(first statement), then any number of `import` statements and
+declarations. Every top-level name has a full dotted identity
+(`util.Point`, `util.double`) unique across the program; declaring
+the same full name twice is an error. Files with no `module`
+declaration live in the root namespace (bare identities).
+
+`import a.b` makes module `a.b` visible: its `pub` declarations
+are reachable qualified (`a.b.f(...)`, `a.b.Point`, `a.b.Color.Red`)
+or by bare name when unambiguous. Accessing a non-`pub` or
+un-imported module member is a checker error; so is a bare name
+that only exists (non-`pub`) in another module. The CLI loads
+imports automatically: `a.b` resolves to `a/b.devx` (or
+`a/b/main.devx`) near the importing file, walking up ancestors,
+then the built-in `stdlib/` directory (flat: `std.strb` ->
+`stdlib/strb.devx`). Import cycles are safe. A file found via
+`import` may omit its `module` declaration (the import path names
+it); if it declares a different module, loading fails. The entry
+point is the unique bare `fn main` in any loaded file.
+
+Declarations:
 
 ```devx
 module main

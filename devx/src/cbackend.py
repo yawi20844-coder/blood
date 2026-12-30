@@ -19,7 +19,8 @@ import copy
 
 from diag import DevxError
 from typesys import (
-    BOOL, F64, I64, STR, VOID, is_copy, mangle, named, promote, substitute, type_str,
+    BOOL, F64, I64, STR, VOID, is_copy, mangle, named, promote, sanitize,
+    substitute, type_str,
 )
 
 MAX_ALLOC = 1_000_000
@@ -495,6 +496,7 @@ def c_str_literal(text):
 class CBackend:
     def __init__(self, info):
         self.info = info
+        self.entry_name = info.get("entry")
         self.structs = info["structs"]
         self.enums = info["enums"]
         self.fns = info["fns"]
@@ -630,7 +632,7 @@ class CBackend:
         if kind == "str":
             return "const char *"
         if kind == "named":
-            return ty[1]
+            return sanitize(ty[1])
         if kind == "list":
             return f"DevxList_{mangle(ty)} *"
         if kind == "option":
@@ -647,7 +649,7 @@ class CBackend:
                         f"{type_str(ty)} in v0.1")
 
     def _c_fn_name(self, devx_name):
-        if devx_name == "main":
+        if devx_name == self.entry_name:
             return "devx_main"
         return devx_name.replace(".", "__")
 
@@ -688,7 +690,8 @@ class CBackend:
     def _emit_fwd_typedefs(self):
         lines = []
         for name in sorted(self.named_needed):
-            lines.append(f"typedef struct {name} {name};")
+            cn = sanitize(name)
+            lines.append(f"typedef struct {cn} {cn};")
         for ty in sorted(self.param_types, key=lambda t: mangle(t)):
             base = self._param_base(ty)
             lines.append(f"typedef struct {base} {base};")
@@ -762,8 +765,9 @@ class CBackend:
             return lines
         if kind == "named":
             name = ty[1]
+            cname = sanitize(name)
             if name in self.structs:
-                lines.append(f"struct {name} {{")
+                lines.append(f"struct {cname} {{")
                 for f in self.structs[name]["fields"]:
                     lines.append(f"    {self.c_type(f['ty'])} {f['name']};")
                 lines.append("};")
@@ -771,8 +775,8 @@ class CBackend:
             if name in self.enums:
                 variants = self.enums[name]["order"]
                 for i, v in enumerate(variants):
-                    lines.append(f"enum {{ DevxTag_{name}_{v} = {i} }};")
-                lines.append(f"struct {name} {{ int tag; union {{")
+                    lines.append(f"enum {{ DevxTag_{cname}_{v} = {i} }};")
+                lines.append(f"struct {cname} {{ int tag; union {{")
                 for v in variants:
                     payload = self.enums[name]["variants"][v]
                     if payload:
@@ -852,7 +856,8 @@ class CBackend:
                         })
                 elif kind == "name":
                     ty = v.get("ty")
-                    nm = v.get("name")
+                    res = v.get("resolved") or {}
+                    nm = res["name"] if res.get("kind") == "fn" else v.get("name")
                     if (isinstance(ty, tuple) and ty and ty[0] == "fn"
                             and nm in self.fns
                             and not self.fns[nm].get("type_params")):
@@ -1002,7 +1007,7 @@ class CBackend:
             L.append("    switch (v.tag) {")
             for vname in self.enums[ty[1]]["order"]:
                 payload = self.enums[ty[1]]["variants"][vname]
-                L.append(f"    case DevxTag_{ty[1]}_{vname}:")
+                L.append(f"    case DevxTag_{sanitize(ty[1])}_{vname}:")
                 for i, pt in enumerate(payload):
                     L.append(f"        out.u.v_{vname}.a{i} = "
                              f"{self._clone_expr(f'v.u.v_{vname}.a{i}', pt)};")
@@ -1055,7 +1060,7 @@ class CBackend:
             L.append("    switch (a.tag) {")
             for vname in self.enums[ty[1]]["order"]:
                 payload = self.enums[ty[1]]["variants"][vname]
-                L.append(f"    case DevxTag_{ty[1]}_{vname}:")
+                L.append(f"    case DevxTag_{sanitize(ty[1])}_{vname}:")
                 if not payload:
                     L.append("        return true;")
                 else:
@@ -1115,7 +1120,8 @@ class CBackend:
                 L.append('    devx_sb_app(&sb, ",");')
             L.append('    devx_sb_app(&sb, ")");')
         elif ty[0] == "named" and ty[1] in self.structs:
-            L.append(f'    devx_sb_app(&sb, "{ty[1]} {{ ");')
+            short = ty[1].rsplit(".", 1)[-1]
+            L.append(f'    devx_sb_app(&sb, "{short} {{ ");')
             fields = self.structs[ty[1]]["fields"]
             for i, f in enumerate(fields):
                 if i:
@@ -1125,13 +1131,14 @@ class CBackend:
             L.append('    devx_sb_app(&sb, " }");')
         elif ty[0] == "named" and ty[1] in self.enums:
             L.append("    switch (v.tag) {")
+            short = ty[1].rsplit(".", 1)[-1]
             for vname in self.enums[ty[1]]["order"]:
                 payload = self.enums[ty[1]]["variants"][vname]
-                L.append(f"    case DevxTag_{ty[1]}_{vname}:")
+                L.append(f"    case DevxTag_{sanitize(ty[1])}_{vname}:")
                 if not payload:
-                    L.append(f'        devx_sb_app(&sb, "{ty[1]}.{vname}");')
+                    L.append(f'        devx_sb_app(&sb, "{short}.{vname}");')
                 else:
-                    L.append(f'        devx_sb_app(&sb, "{ty[1]}.{vname}(");')
+                    L.append(f'        devx_sb_app(&sb, "{short}.{vname}(");')
                     for i, pt in enumerate(payload):
                         if i:
                             L.append('        devx_sb_app(&sb, ", ");')
@@ -1214,12 +1221,13 @@ class CBackend:
         return L
 
     def _gen_enum_ctors(self, name):
+        cname = sanitize(name)
         L = []
         for vname in self.enums[name]["order"]:
             payload = self.enums[name]["variants"][vname]
             params = ", ".join(f"{self.c_type(t)} a{i}" for i, t in enumerate(payload))
-            L.append(f"static {name} {name}_{vname}({params or 'void'}) {{")
-            L.append(f"    {name} m; m.tag = DevxTag_{name}_{vname};")
+            L.append(f"static {cname} {cname}_{vname}({params or 'void'}) {{")
+            L.append(f"    {cname} m; m.tag = DevxTag_{cname}_{vname};")
             for i in range(len(payload)):
                 L.append(f"    m.u.v_{vname}.a{i} = a{i};")
             L.append("    return m;")
@@ -1265,7 +1273,7 @@ class CBackend:
                 lit = repr(float(value))
             else:
                 lit = f"{value}LL"
-            lines.append(f"static const {ct} devx_const_{name} = {lit};")
+            lines.append(f"static const {ct} devx_const_{sanitize(name)} = {lit};")
         if lines:
             lines.append("")
         return lines
@@ -1340,7 +1348,7 @@ class CBackend:
     def _emit_main_wrapper(self):
         main_info = None
         for c_name, decl, param_tys, ret in self._fn_list:
-            if decl["name"] == "main":
+            if decl["name"] == self.entry_name:
                 main_info = (c_name, ret)
                 break
         if main_info is None:
@@ -1366,7 +1374,7 @@ class CBackend:
         res = node.get("resolved") or {}
         if "instance" in res:
             _name, type_args = res["instance"]
-            base = self._c_fn_name(res["name"])
+            base = self._c_fn_name(_name)
             return base + "__" + "_".join(mangle(t) for t in type_args)
         return self._c_fn_name(res.get("name", ""))
 
@@ -1873,7 +1881,7 @@ class _FnGen:
                     payload_tys = [scrut_ty[2]]
                     accesses = [f"{access}.err"]
             elif scrut_ty[0] == "named":
-                conds.append(f"({access}.tag == DevxTag_{scrut_ty[1]}_{variant})")
+                conds.append(f"({access}.tag == DevxTag_{sanitize(scrut_ty[1])}_{variant})")
                 payload_tys = self.b.enums[scrut_ty[1]]["variants"][variant]
                 accesses = [f"{access}.u.v_{variant}.a{i}"
                             for i in range(len(payload_tys))]
@@ -1982,8 +1990,22 @@ class _FnGen:
             if mode == "ref" and ty[0] != "list":
                 return f"(*v_{name})"
             return f"v_{name}"
+        resolved = node.get("resolved") or {}
+        if resolved.get("kind") == "const":
+            return f"devx_const_{sanitize(resolved['name'])}"
+        if resolved.get("kind") == "fn":
+            full = resolved["name"]
+            decl = self.b.fns.get(full)
+            if decl is not None:
+                if decl["type_params"]:
+                    raise self.error(f"generic function {full!r} used as a value", node)
+                ty = node.get("ty")
+                if ty is not None and ty[0] == "fn":
+                    thunk = self.b._thunk_for(self.b._c_fn_name(full), ty)
+                    return f"({self.b.c_type(ty)}){{NULL, {thunk}}}"
+                return self.b._c_fn_name(full)
         if name in self.b.info["consts"]:
-            return f"devx_const_{name}"
+            return f"devx_const_{sanitize(name)}"
         if name in self.b.fns:
             decl = self.b.fns[name]
             if decl["type_params"]:
@@ -2164,7 +2186,7 @@ class _FnGen:
         tname = node["type_name"]
         spec = self.b.structs[tname]
         t = self.fresh("__st")
-        self.emit(f"{tname} {t};")
+        self.emit(f"{sanitize(tname)} {t};")
         provided = dict(node["fields"])
         for fname, fnode in node["fields"]:
             value = self.gen_expr(fnode)
@@ -2182,7 +2204,12 @@ class _FnGen:
         return t
 
     def gen_ctor_shorthand(self, node):
-        raise self.error("unresolved constructor shorthand in C backend", node)
+        # The checker stamps resolved={"kind": "ctor", ...} and the node
+        # carries args/ty, so gen_call's ctor branch handles it directly.
+        resolved = node.get("resolved") or {}
+        if resolved.get("kind") != "ctor":
+            raise self.error("unresolved constructor shorthand in C backend", node)
+        return self.gen_call(node)
 
     def _ctor_call(self, enum_name, variant, arg_exprs, node):
         args = ", ".join(arg_exprs)
@@ -2195,7 +2222,7 @@ class _FnGen:
             base = f"DevxResult_{mangle(ty)}"
             self.b._ensure_type(ty)
             return f"{base}_{variant}({args})"
-        return f"{enum_name}_{variant}({args})"
+        return f"{sanitize(enum_name)}_{variant}({args})"
 
     def _expected_option_elem(self, node):
         ty = node.get("ty")
@@ -2229,7 +2256,7 @@ class _FnGen:
                     arg_exprs[0] = self.cast(arg_exprs[0], args[0].get("ty"), ty[2])
                 base = f"DevxResult_{mangle(ty)}"
                 return f"{base}_{variant}({', '.join(arg_exprs)})"
-            return f"{enum_name}_{variant}({', '.join(arg_exprs)})"
+            return f"{sanitize(enum_name)}_{variant}({', '.join(arg_exprs)})"
         if resolved.get("kind") == "builtin":
             return self._gen_builtin(node, resolved["name"], args)
         if resolved.get("kind") == "fn":
@@ -2511,33 +2538,36 @@ class _FnGen:
                     arg_exprs[0] = self.cast(arg_exprs[0], args[0].get("ty"), ty[2])
                 base = f"DevxResult_{mangle(ty)}"
                 return f"{base}_{variant}({', '.join(arg_exprs)})"
-            return f"{enum_name}_{variant}({', '.join(arg_exprs)})"
+            return f"{sanitize(enum_name)}_{variant}({', '.join(arg_exprs)})"
         if resolved.get("kind") == "method" and resolved.get("fn"):
             # Struct method / type-qualified function. Receiver may be a
             # type name (type-qualified call): receiver is not an argument.
             full = resolved["fn"]
             decl = self.b.fns[full]
-            recv_is_type = (recv_node["kind"] == "name"
-                            and self.lookup_var(recv_node["name"]) is None
-                            and (recv_node["name"] in self.b.structs
-                                 or resolved.get("typename")))
+            recv_is_type = bool(resolved.get("typename")) or (
+                recv_node["kind"] == "name"
+                and self.lookup_var(recv_node["name"]) is None
+                and recv_node["name"] in self.b.structs)
             # Zero-parameter associated constructors have no receiver value
             # even when the checker couldn't stamp the receiver as typename.
             if not decl["params"]:
                 recv_is_type = True
             if recv_is_type:
-                c_name = self.b._c_fn_name(full)
+                c_name = self.b.instance_c_name(node) \
+                    if "instance" in resolved else self.b._c_fn_name(full)
                 return self._gen_fn_call(node, c_name, args, node.get("param_tys"))
             mode = decl["params"][0]["mode"] if decl["params"] else "own"
             param_tys = node.get("param_tys")
             recv_ty = param_tys[0] if param_tys else recv_node.get("ty")
+            m_name = self.b.instance_c_name(node) \
+                if "instance" in resolved else self.b._c_fn_name(full)
             if mode == "own":
                 recv_expr = self._seq_expr(recv_node)
-                return self._gen_fn_call(node, self.b._c_fn_name(full), args,
+                return self._gen_fn_call(node, m_name, args,
                                          param_tys, receiver_expr=recv_expr)
             # ref / mutref receiver: pass a pointer.
             recv_expr = self._gen_address(recv_node)
-            return self._gen_fn_call(node, self.b._c_fn_name(full), args,
+            return self._gen_fn_call(node, m_name, args,
                                      param_tys, receiver_expr=recv_expr)
         # Builtin-ish methods by receiver type.
         recv_ty = recv_node.get("ty")
@@ -2766,6 +2796,8 @@ class _FnGen:
 
     def gen_field(self, node):
         resolved = node.get("resolved") or {}
+        if resolved.get("kind") == "const":
+            return f"devx_const_{sanitize(resolved['name'])}"
         if resolved.get("kind") == "ctor":
             enum_name = resolved["enum"]
             variant = resolved["variant"]
@@ -2773,11 +2805,11 @@ class _FnGen:
                 ty = node.get("ty")
                 self.b._ensure_type(ty)
                 return f"DevxOption_{mangle(ty)}_None()"
-            return f"{enum_name}_{variant}()"
+            return f"{sanitize(enum_name)}_{variant}()"
         if resolved.get("kind") == "ctorref":
             enum_name = resolved["enum"]
             variant = resolved["variant"]
-            return f"{enum_name}_{variant}"
+            return f"{sanitize(enum_name)}_{variant}"
         recv_node = node["receiver"]
         ty = node.get("ty")
         recv_ty = recv_node.get("ty")
