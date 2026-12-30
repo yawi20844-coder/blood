@@ -157,8 +157,14 @@ Semantics highlights:
 
 * Patterns: literals (int/float/str/bool), `_`, bindings,
   `Enum.Variant(sub...)`, `Option.Some(p)`/`Option.None`,
-  `Result.Ok(p)`/`Result.Err(p)`, and bare variant constructors
-  when the scrutinee type is known.
+  `Result.Ok(p)`/`Result.Err(p)`, bare variant constructors
+  when the scrutinee type is known, tuple patterns `(p, q, ...)`
+  (a parenthesized single pattern `(p)` is grouping, `(p,)` is a
+  1-tuple), and list patterns `[]`, `[p, q]`, `[h, ..t]`, `[..all]`
+  (`..` rest must be last and binds a fresh tail list; `..`/`.._`
+  discard it). Patterns nest freely (`Some((a, b))`, `[(a, b), ..]`,
+  `((a, b), [x, ..ys])`); duplicate binding names in one arm are
+  rejected (use a guard for equality, `(a, b) if a == b`).
 * Guards are `bool` expressions evaluated with the pattern's
   bindings in scope. Guarded arms do not count toward
   exhaustiveness coverage.
@@ -167,7 +173,9 @@ Semantics highlights:
   other types require a `_`/binding arm. Unreachable arms warn.
 * At runtime, if guards reject every arm, the program fails with
   a clean "no match arm matched" error (both backends).
-* List/slice patterns and struct patterns are **[Phase 2]**.
+* Coverage refinement: a tuple pattern whose sub-patterns all
+  cover their element types, and `[..rest]`, cover the whole
+  scrutinee type. Struct and range patterns remain **[Phase 6]**.
 
 ## 7. Strings and lists
 
@@ -317,7 +325,7 @@ a named function.
 
 ## 13. Designed but not implemented (roadmap markers)
 
-Tuples, traits/interfaces, generic
+Traits/interfaces, generic
 structs, modules with namespaces and imports, async/await and
 structured concurrency, atomics/channels, SIMD intrinsics, GPU
 kernels (CUDA/Vulkan/WebGPU/SPIR-V), reflection, refinement/

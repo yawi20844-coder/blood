@@ -1098,6 +1098,38 @@ class Interpreter:
                     return None
                 out.update(got)
             return out
+        if kind == "tuple":
+            subs = pat.get("patterns") or []
+            if not isinstance(value, tuple) or len(value) != len(subs):
+                return None
+            out = {}
+            for sub, item in zip(subs, value):
+                got = self._match_pattern(sub, item, node)
+                if got is None:
+                    return None
+                out.update(got)
+            return out
+        if kind == "list":
+            subs = pat.get("patterns") or []
+            rest = pat.get("rest")
+            if not isinstance(value, list):
+                return None
+            if rest is None and len(value) != len(subs):
+                return None
+            if rest is not None and len(value) < len(subs):
+                return None
+            out = {}
+            for sub, item in zip(subs, value):
+                got = self._match_pattern(sub, item, node)
+                if got is None:
+                    return None
+                out.update(got)
+            if rest is not None:
+                got = self._match_pattern(rest, list(value[len(subs):]), node)
+                if got is None:
+                    return None
+                out.update(got)
+            return out
         return None
 
     # -- builtins ------------------------------------------------------------

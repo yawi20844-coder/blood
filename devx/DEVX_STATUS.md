@@ -1,6 +1,6 @@
 # DEVX Status
 
-Last updated: 2026-12-30 (milestones: Phases 0–2 bootstrap + ecosystem layer v0.2.0 + closures/string builder v0.3.0 + tuples v0.4.0).
+Last updated: 2026-12-30 (milestones: Phases 0–2 bootstrap + ecosystem layer v0.2.0 + closures/string builder v0.3.0 + tuples v0.4.0 + patterns v0.5.0).
 
 ## Phase status
 
@@ -12,7 +12,7 @@ Last updated: 2026-12-30 (milestones: Phases 0–2 bootstrap + ecosystem layer v
 | 3 Memory & safety | 🔨 In progress | ownership/immutability done; arena runtime pending |
 | 4 Performance | ⬜ Not started | bench harness exists; incremental/parallel pending |
 | 5 Production (LLVM) | ⛔ Blocked | no clang/llvm in sandbox |
-| 6 Ecosystem | 🔨 In progress | test/lint/doc/LSP/registry/debug + 7-module stdlib done (v0.2.0); closures + string builder + tuples done (v0.3.0–0.4.0); async/modules still pending (§13 of spec) |
+| 6 Ecosystem | 🔨 In progress | test/lint/doc/LSP/registry/debug + 7-module stdlib done (v0.2.0); closures + string builder + tuples + tuple/list patterns done (v0.3.0–0.5.0); async/modules still pending (§13 of spec); full backlog in `DEVX_BLOOD_PARITY.md` |
 | 7 Advanced computing | ⬜ Not started | async/GPU designed, not implemented |
 | 8 Self-hosting | ⬜ Not started | bootstrap is Python; port is staged work |
 | 9 Stabilization | ⬜ Not started | |
@@ -60,6 +60,12 @@ Last updated: 2026-12-30 (milestones: Phases 0–2 bootstrap + ecosystem layer v
   (chained indexes `t.1.0`); generic inference through tuple
   parameters bound the type variable instead of the concrete
   element type. Demo: `examples/tuples.devx`.
+* **Patterns (v0.5.0)**: tuple patterns `(a, b)` and list
+  patterns (`[]`, `[h, ..t]`, `[..all]`) in `match`, both
+  backends, freely nested; coverage refinement for all-binding
+  tuples and `[..rest]`. Fixes with regression tests: bare-ctor
+  checker crash, `Option<tuple>` zero-init/type-order/result-eq
+  native bugs. Demo: `examples/patterns.devx`.
 * **Debugging (dev backend)**: `devxc run --trace`, `--break <fn>`
   stdin debugger (`c`/`p <var>`/`q`).
 * **Language server**: `devx-lsp` — diagnostics on open/change
@@ -119,23 +125,22 @@ Run: `python3 -m unittest discover -s tests -t tests` inside `devx/`.
     (O(j) per access), so index-walks are quadratic; accumulate
     with `Builder` and walk with `chars()`. O(1) indexing needs
     length-prefixed strings (future work).
-11. Tuples are flat and immutable (v0.4.0): no element assignment,
-    no nested let-destructuring, no tuple patterns in `match`.
-    Workaround: bind the tuple, then destructure in a second
-    `let`.
+11. Tuples are immutable (v0.4.0): no element assignment and no
+    nested let-destructuring (tuple/list `match` patterns landed
+    in v0.5.0 and nest freely).
 
 ## Next milestone (Phases 3+4; ecosystem follow-ups inline)
 
-Ecosystem follow-ups before/alongside Phase 3: tuples and modules
-are the largest remaining language gaps; native-backend debug
+Ecosystem follow-ups before/alongside Phase 3: modules are the
+largest remaining language gap (full list in DEVX_BLOOD_PARITY.md);
+native-backend debug
 info (dev-backend debugger only today); `devx-lsp` rename/rename-symbol and
 multi-root workspaces.
 
 1. Arena/region allocation in the generated C runtime with
    ownership-driven freeing for lists/strings (keep leak-free
    correctness via conformance suite).
-2. List patterns — the largest remaining Phase-2 language gap
-   (closures 0.3.0, tuples 0.4.0 landed).
+2. ~~List patterns~~ ✅ landed v0.5.0 (tuple/list patterns).
 3. Incremental `devxc check` cache (per-function, content-hashed)
    with measured speedup on the examples/project.
 4. Parser fuzzer harness with seed corpus from `examples/`.

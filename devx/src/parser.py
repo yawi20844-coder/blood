@@ -664,6 +664,47 @@ class Parser:
 
     def parse_pattern(self):
         tok = self.peek()
+        if tok.value == "(":
+            self.advance()
+            subs = []
+            saw_comma = False
+            while not self.at(")"):
+                subs.append(self.parse_pattern())
+                if self.match(","):
+                    saw_comma = True
+                    continue
+                break
+            self.expect(")")
+            if len(subs) == 1 and not saw_comma:
+                return subs[0]  # parenthesized pattern, not a 1-tuple
+            return {"kind": "tuple", "patterns": subs,
+                    "line": tok.line, "col": tok.col, "file": self.filename}
+        if tok.value == "[":
+            self.advance()
+            elems = []
+            rest = None
+            while not self.at("]"):
+                if self.at(".."):
+                    self.advance()
+                    if self.peek().value == "_":
+                        rt = self.advance()
+                        rest = {"kind": "wildcard",
+                                "line": rt.line, "col": rt.col}
+                    elif not self.at("]"):
+                        rt = self.expect_ident("rest binding name")
+                        rest = {"kind": "binding", "name": rt.value,
+                                "line": rt.line, "col": rt.col,
+                                "file": self.filename}
+                    else:
+                        rest = {"kind": "wildcard",
+                                "line": tok.line, "col": tok.col}
+                    break
+                elems.append(self.parse_pattern())
+                if not self.match(","):
+                    break
+            self.expect("]")
+            return {"kind": "list", "patterns": elems, "rest": rest,
+                    "line": tok.line, "col": tok.col, "file": self.filename}
         if tok.value == "_":
             self.advance()
             return {"kind": "wildcard", "line": tok.line, "col": tok.col}
@@ -711,7 +752,8 @@ class Parser:
                         "patterns": subs, "line": tok.line, "col": tok.col,
                         "file": self.filename}
             if subs is not None:
-                return {"kind": "ctor", "name": variant, "patterns": subs,
+                return {"kind": "ctor", "name": variant, "variant": variant,
+                        "patterns": subs,
                         "line": tok.line, "col": tok.col, "file": self.filename}
             return {"kind": "binding", "name": variant,
                     "line": tok.line, "col": tok.col, "file": self.filename}

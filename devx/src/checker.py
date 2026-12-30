@@ -974,8 +974,13 @@ class Checker:
         kind = pat["kind"]
         if kind == "binding":
             return True
-        if kind in ("enum", "ctor"):
+        if kind in ("enum", "ctor", "tuple"):
             return any(self._pattern_binds(s) for s in (pat.get("patterns") or []))
+        if kind == "list":
+            if any(self._pattern_binds(s) for s in (pat.get("patterns") or [])):
+                return True
+            rest = pat.get("rest")
+            return rest is not None and rest.get("kind") == "binding"
         return False
 
     def _check_pattern(self, pat, scrut_ty, env, node):
@@ -1056,6 +1061,43 @@ class Checker:
             for sub, pty in zip(subs or [], payload_tys):
                 self._check_pattern(sub, pty, env, node)
             return {variant}
+        if kind == "tuple":
+            subs = pat.get("patterns") or []
+            if scrut_ty != UNKNOWN:
+                if scrut_ty[0] != "tuple":
+                    raise err(f"tuple pattern against non-tuple type "
+                              f"{type_str(scrut_ty)}", pat)
+                if len(subs) != len(scrut_ty[1]):
+                    raise err(f"tuple pattern expects {len(scrut_ty[1])} "
+                              f"field(s), got {len(subs)}", pat)
+                elem_tys = list(scrut_ty[1])
+            else:
+                elem_tys = [UNKNOWN] * len(subs)
+            all_all = bool(subs)
+            for sub, ety in zip(subs, elem_tys):
+                if self._check_pattern(sub, ety, env, node) != "all":
+                    all_all = False
+            return "all" if all_all else set()
+        if kind == "list":
+            subs = pat.get("patterns") or []
+            rest = pat.get("rest")
+            if scrut_ty != UNKNOWN:
+                if scrut_ty[0] != "list":
+                    raise err(f"list pattern against non-list type "
+                              f"{type_str(scrut_ty)}", pat)
+                elem_ty = scrut_ty[1]
+            else:
+                elem_ty = UNKNOWN
+            for sub in subs:
+                self._check_pattern(sub, elem_ty, env, node)
+            if rest is not None:
+                if rest.get("kind") not in ("binding", "wildcard"):
+                    raise err("list pattern rest (`..name`) must be a "
+                              "binding name or `_`", rest)
+                self._check_pattern(rest, scrut_ty, env, node)
+                if not subs:
+                    return "all"  # [..name] / [..] matches any list
+            return set()
         raise err(f"internal: unknown pattern {kind!r}", pat)
 
     # ------------------------------------------------------------------

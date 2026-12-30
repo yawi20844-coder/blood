@@ -31,7 +31,9 @@ documentation alone. Current status is maintained in
 - [x] Prod backend: C emitter → native executables (`devxc build`).
 - [x] Backend conformance tests (stdout byte-identical, 6 programs).
 - [x] Executable output with runtime safety checks.
-- Not yet: LLVM backend (Phase 5), list patterns (closures 0.3.0, tuples 0.4.0 landed).
+- Not yet: LLVM backend (Phase 5). Landed since: closures (0.3.0),
+  tuples (0.4.0), tuple/list patterns (0.5.0). Full Blood-feature
+  backlog: `DEVX_BLOOD_PARITY.md`.
 
 ## Phase 3 — Memory and safety (in progress, design complete)
 

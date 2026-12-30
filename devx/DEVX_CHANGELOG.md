@@ -1,5 +1,27 @@
 # DEVX Changelog
 
+## 0.5.0 — 2026-12-30 (tuple/list patterns; Blood parity program)
+
+- Language: tuple patterns `(a, b)` and list patterns
+  (`[]`, `[x]`, `[h, ..t]`, `[..all]`) in `match`, on both
+  backends, freely nested (`Some((a, b))`, `[(a, b), ..]`,
+  `((a, b), [x, ..ys])`). `..rest` binds a fresh tail list
+  (native: `devx_<T>_slice` copy). Coverage: all-binding tuple
+  patterns and `[..rest]` cover their whole type. Duplicate
+  binding names in one arm remain rejected (guard idiom).
+- New `DEVX_BLOOD_PARITY.md`: the full Blood→DEVX feature
+  inventory (user directive: reverse-engineer and port ALL Blood
+  features into DEVX), with porting order by roadmap phase.
+- Fixes with regression tests: bare constructor patterns crashed
+  the checker (parser stored `name`, backends read `variant`);
+  `Option<tuple>`/`Result<tuple>` native codegen — zero-init of
+  struct payloads (`o.val = 0` → compound-literal `{0}`), type
+  definition order missing tuple deps (hash-seed-flaky builds),
+  and a stray `a.val == a.val &&` prefix in result-eq output
+  (invalid for struct payloads, wrong for NaN).
+- Tests: 123 → 136. `examples/patterns.devx` byte-identical
+  across backends.
+
 ## 0.4.0 — 2026-12-30 (tuples)
 
 - Language: tuples `(A, B, ...)` on both backends — literals,

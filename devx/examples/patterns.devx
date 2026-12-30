@@ -1,0 +1,60 @@
+// Tuple and list patterns in `match` (DEVX 0.5.0).
+// Both backends must agree byte-for-byte.
+
+fn classify(xs: [i64]) -> str {
+    return match xs {
+        [] => "empty",
+        [x] => "one",
+        [a, b, ..rest] => "at least two",
+        [h, ..t] => "at least one",
+        _ => "other",
+    }
+}
+
+fn head_sum(xs: [i64]) -> i64 {
+    match xs {
+        [h, ..t] => h + len(t),
+        _ => 0,
+    }
+}
+
+fn describe(p: (i64, str, bool)) -> str {
+    match p {
+        (1, s, _) => s,
+        (n, _, _) if n > 100 => "big",
+        _ => "small",
+    }
+}
+
+fn main() -> void {
+    // Tuple patterns destructure like `let (a, b) = t`, but in match.
+    print(describe((1, "one-ish", true)))   // one-ish
+    print(describe((150, "x", false)))      // big
+    print(describe((7, "x", false)))        // small
+
+    // A tuple pattern of bindings/wildcards covers the whole type.
+    print(match (5, 5) { (a, b) if a == b => a, _ => -1 })  // 5
+    print(match (5, 6) { (a, b) if a == b => a, _ => -1 })  // -1
+
+    // Nested: tuples inside lists, lists inside tuples, inside Some.
+    print(match ((1, 2), [10, 20, 30]) {
+        ((a, b), [x, ..ys]) => a + b + x + len(ys),
+        _ => 0,
+    })  // 1 + 2 + 10 + 2 = 15
+    print(match [(1, 2), (3, 4)] { [(a, b), ..] => a + b, _ => 0 })  // 3
+    let r: Option<(i64, i64)> = Some((3, 4))
+    print(match r { Some((a, b)) => a * b, None => 0 })  // 12
+
+    // List patterns: exact length, prefix + `..rest` tail.
+    print(classify([]))          // empty
+    print(classify([7]))         // one
+    print(classify([7, 8]))      // at least two
+    print(classify([7, 8, 9]))   // at least two
+    print(head_sum([1, 2, 3, 4]))  // 1 + 3 = 4
+    print(match [1, 2, 3] { [_, _, ..] => 99, _ => 0 })  // 99
+
+    // `[..xs]` binds the whole list.
+    print(match [9, 8] { [..all] => len(all) })  // 2
+
+    print("patterns ok")
+}

@@ -597,12 +597,12 @@ class CBackend:
             return deps
         if kind == "option":
             inner = ty[1]
-            if inner[0] in ("named", "option", "result"):
+            if inner[0] in ("named", "option", "result", "tuple"):
                 deps.append(inner)
             return deps
         if kind == "result":
             for inner in (ty[1], ty[2]):
-                if inner[0] in ("named", "option", "result"):
+                if inner[0] in ("named", "option", "result", "tuple"):
                     deps.append(inner)
             return deps
         if kind == "tuple":
@@ -613,12 +613,12 @@ class CBackend:
             if name in self.structs:
                 for f in self.structs[name]["fields"]:
                     ft = f["ty"]
-                    if ft[0] in ("named", "option", "result"):
+                    if ft[0] in ("named", "option", "result", "tuple"):
                         deps.append(ft)
             elif name in self.enums:
                 for payload in self.enums[name]["variants"].values():
                     for t in payload:
-                        if t[0] in ("named", "option", "result"):
+                        if t[0] in ("named", "option", "result", "tuple"):
                             deps.append(t)
             return deps
         return deps
@@ -970,7 +970,7 @@ class CBackend:
             L.append("    if (a.ok != b.ok) return false;")
             conds = []
             if ty[1] != VOID:
-                conds.append(f"a.val == a.val && {self._eq_expr('a.val', 'b.val', ty[1])}")
+                conds.append(self._eq_expr('a.val', 'b.val', ty[1]))
             if ty[2] != VOID:
                 conds.append(self._eq_expr('a.err', 'b.err', ty[2]))
             if ty[1] != VOID and ty[2] != VOID:
@@ -1174,19 +1174,19 @@ class CBackend:
             if ty[1] != VOID:
                 L.append(f"static {ct} {base}_Some({elem_c} v) {{ {ct} o; o.some = true; o.val = v; return o; }}")
             else:
-                L.append(f"static {ct} {base}_Some(void) {{ {ct} o; o.some = true; o.val = 0; return o; }}")
-            L.append(f"static {ct} {base}_None(void) {{ {ct} o; o.some = false; o.val = 0; return o; }}")
+                L.append(f"static {ct} {base}_Some(void) {{ {ct} o; o.some = true; o.val = ({elem_c}){{0}}; return o; }}")
+            L.append(f"static {ct} {base}_None(void) {{ {ct} o; o.some = false; o.val = ({elem_c}){{0}}; return o; }}")
         elif ty[0] == "result":
             ok_c = self.c_type(ty[1]) if ty[1] != VOID else "int64_t"
             err_c = self.c_type(ty[2]) if ty[2] != VOID else "int64_t"
             if ty[1] != VOID:
-                L.append(f"static {ct} {base}_Ok({ok_c} v) {{ {ct} o; o.ok = true; o.val = v; o.err = ({err_c})0; return o; }}")
+                L.append(f"static {ct} {base}_Ok({ok_c} v) {{ {ct} o; o.ok = true; o.val = v; o.err = ({err_c}){{0}}; return o; }}")
             else:
-                L.append(f"static {ct} {base}_Ok(void) {{ {ct} o; o.ok = true; o.val = 0; o.err = ({err_c})0; return o; }}")
+                L.append(f"static {ct} {base}_Ok(void) {{ {ct} o; o.ok = true; o.val = ({ok_c}){{0}}; o.err = ({err_c}){{0}}; return o; }}")
             if ty[2] != VOID:
-                L.append(f"static {ct} {base}_Err({err_c} e) {{ {ct} o; o.ok = false; o.val = ({ok_c})0; o.err = e; return o; }}")
+                L.append(f"static {ct} {base}_Err({err_c} e) {{ {ct} o; o.ok = false; o.val = ({ok_c}){{0}}; o.err = e; return o; }}")
             else:
-                L.append(f"static {ct} {base}_Err(void) {{ {ct} o; o.ok = false; o.val = ({ok_c})0; o.err = 0; return o; }}")
+                L.append(f"static {ct} {base}_Err(void) {{ {ct} o; o.ok = false; o.val = ({ok_c}){{0}}; o.err = ({err_c}){{0}}; return o; }}")
         L.append("")
         return L
 
@@ -1816,6 +1816,45 @@ class _FnGen:
                     conds.append(sub_cond)
                 bindings.extend(sub_bindings)
             return " && ".join(conds) if conds else "true", bindings
+        if kind == "tuple":
+            subs = pat.get("patterns") or []
+            if not (isinstance(scrut_ty, tuple) and len(scrut_ty) > 1
+                    and scrut_ty[0] == "tuple"
+                    and len(subs) == len(scrut_ty[1])):
+                return "false", []
+            conds = []
+            bindings = []
+            for i, (sub, sub_ty) in enumerate(zip(subs, scrut_ty[1])):
+                sub_cond, sub_bindings = self._pattern_code(
+                    sub, f"{access}.a{i}", sub_ty)
+                if sub_cond != "true":
+                    conds.append(sub_cond)
+                bindings.extend(sub_bindings)
+            return (" && ".join(conds) if conds else "true"), bindings
+        if kind == "list":
+            subs = pat.get("patterns") or []
+            rest = pat.get("rest")
+            if not (isinstance(scrut_ty, tuple) and scrut_ty[0] == "list"):
+                return "false", []
+            self.b._ensure_type(scrut_ty)
+            m = mangle(scrut_ty)
+            n = len(subs)
+            if rest is None:
+                conds = [f"(({access})->len == {n})"]
+            else:
+                conds = [f"(({access})->len >= {n})"]
+            bindings = []
+            for i, sub in enumerate(subs):
+                sub_cond, sub_bindings = self._pattern_code(
+                    sub, f"(({access})->data[{i}])", scrut_ty[1])
+                if sub_cond != "true":
+                    conds.append(sub_cond)
+                bindings.extend(sub_bindings)
+            if rest is not None and rest.get("kind") == "binding":
+                slice_expr = (f"devx_{m}_slice({access}, {n}, "
+                              f"({access})->len, false)")
+                bindings.append((rest["name"], scrut_ty, slice_expr))
+            return " && ".join(conds), bindings
         return "false", []
 
     # -- expressions ---------------------------------------------------------------
