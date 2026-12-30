@@ -1,0 +1,15 @@
+module hello
+
+fun greet(name: str) -> void {
+    defer print("bye, ${name}")
+    print("hello, ${name}!")
+}
+
+fun main() -> void {
+    greet("titan")
+    let mut total: i64 = 0
+    for i in 1..5 {
+        total += i
+    }
+    print("sum 1..4 = ${total}")
+}

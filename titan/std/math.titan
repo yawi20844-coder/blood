@@ -1,0 +1,40 @@
+module math
+
+pub fun gcd(a: i64, b: i64) -> i64 {
+    let mut x = a
+    let mut y = b
+    while y != 0 {
+        let t = y
+        y = x % y
+        x = t
+    }
+    x
+}
+
+pub fun pow_i(base: i64, exp: i64) -> i64 {
+    let mut r: i64 = 1
+    let mut i: i64 = 0
+    while i < exp {
+        r *= base
+        i += 1
+    }
+    r
+}
+
+pub fun factorial(n: i64) -> i64 {
+    if n <= 1 {
+        return 1
+    }
+    n * factorial(n - 1)
+}
+
+pub fun isqrt(n: i64) -> i64 {
+    if n < 0 {
+        return 0
+    }
+    let mut r: i64 = 0
+    while (r + 1) * (r + 1) <= n {
+        r += 1
+    }
+    r
+}

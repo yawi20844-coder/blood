@@ -1,0 +1,50 @@
+module strings
+
+pub fun repeat(s: str, n: i64) -> str {
+    let mut out = ""
+    let mut i: i64 = 0
+    while i < n {
+        out += s
+        i += 1
+    }
+    out
+}
+
+pub fun join(ref xs: [str], sep: str) -> str {
+    let mut out = ""
+    let mut i: i64 = 0
+    while i < len(xs) {
+        if i > 0 {
+            out += sep
+        }
+        out += xs[i]
+        i += 1
+    }
+    out
+}
+
+pub fun starts_with(s: str, prefix: str) -> bool {
+    if len(prefix) > len(s) {
+        return false
+    }
+    s[0..len(prefix)] == prefix
+}
+
+pub fun ends_with(s: str, suffix: str) -> bool {
+    let n = len(s)
+    let m = len(suffix)
+    if m > n {
+        return false
+    }
+    s[n - m..n] == suffix
+}
+
+pub fun count_char(s: str, c: str) -> i64 {
+    let mut n: i64 = 0
+    for ch in s {
+        if ch == c {
+            n += 1
+        }
+    }
+    n
+}

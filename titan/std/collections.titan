@@ -1,0 +1,59 @@
+module collections
+
+// Minimal stdlib collections helpers (v0.1). Lists are reference
+// types; these functions take the list by value (own) and only read
+// it — mutations through a parameter are visible to the caller
+// because the underlying buffer is shared (documented in the spec).
+
+pub fun sum_i64(ref xs: [i64]) -> i64 {
+    let mut total: i64 = 0
+    for x in xs {
+        total += x
+    }
+    total
+}
+
+pub fun max_i64(ref xs: [i64]) -> i64 {
+    if len(xs) == 0 {
+        return 0
+    }
+    let mut best = xs[0]
+    for x in xs {
+        if x > best {
+            best = x
+        }
+    }
+    best
+}
+
+pub fun min_i64(ref xs: [i64]) -> i64 {
+    if len(xs) == 0 {
+        return 0
+    }
+    let mut best = xs[0]
+    for x in xs {
+        if x < best {
+            best = x
+        }
+    }
+    best
+}
+
+pub fun contains_i64(ref xs: [i64], v: i64) -> bool {
+    for x in xs {
+        if x == v {
+            return true
+        }
+    }
+    false
+}
+
+pub fun count_gt(ref xs: [i64], threshold: i64) -> i64 {
+    let mut n: i64 = 0
+    for x in xs {
+        if x > threshold {
+            n += 1
+        }
+    }
+    n
+}

@@ -1,0 +1,3 @@
+# TITAN project file.
+name = "project"
+entry = "src/main.titan"

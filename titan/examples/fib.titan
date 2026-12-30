@@ -1,0 +1,12 @@
+module fib
+
+fun fib(n: i64) -> i64 {
+    if n < 2 {
+        return n
+    }
+    fib(n - 1) + fib(n - 2)
+}
+
+fun main() -> void {
+    print("fib(15) = ${fib(15)}")
+}
