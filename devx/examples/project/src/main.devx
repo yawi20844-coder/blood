@@ -1,0 +1,10 @@
+module project.main
+// Multi-file example entry point. Build with:
+//   devx-build examples/project   (see devx.toml next to this file)
+
+fn main() -> void {
+    print(greet_upper("devx"))
+    print("sum = ${sum_list([1, 2, 3, 4])}")
+    print("clamped = ${clamp_i64(150, 0, 100)}")
+    print("5! = ${factorial(5)}, gcd(48, 36) = ${gcd(48, 36)}")
+}

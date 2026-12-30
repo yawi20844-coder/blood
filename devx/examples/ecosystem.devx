@@ -1,0 +1,49 @@
+module main
+// ecosystem.devx — the standard library in action.
+// Run with the stdlib files listed, e.g.:
+//   devxc run examples/ecosystem.devx stdlib/collections.devx stdlib/strx.devx stdlib/sortx.devx stdlib/stats.devx stdlib/mathx.devx
+
+fn main() -> void {
+    // Collections: StrMap + IntSet
+    let mut counts = StrMap.new()
+    counts.set("ada", 3)
+    counts.set("brian", 1)
+    counts.set("ada", 5)
+    print("ada count = ${counts.get("ada").unwrap_or(-1)}")
+    print("missing = ${counts.get("cleo").unwrap_or(-1)}, has brian: ${counts.has("brian")}")
+    print("map size = ${counts.len()}")
+    print("removed ada: ${counts.remove("ada")}, size now = ${counts.len()}")
+
+    let mut seen = IntSet.new()
+    seen.add(7)
+    seen.add(7)
+    seen.add(9)
+    print("set = ${seen.to_list()}, contains 9: ${seen.contains(9)}")
+
+    // Strings
+    print("joined: ${join_strs(["a", "b", "c"], "-")}")
+    print("words: ${split_words("  the quick  brown fox ")}")
+    print("count 'aa' in 'aaaa': ${count_sub("aaaa", "aa")}")
+    print("reversed: ${reverse_str("devx")}, padded: '${pad_left("hi", 5)}'")
+
+    // Sorting & searching
+    let xs = [5, 1, 9, 3]
+    print("sorted: ${sorted_i64(xs.clone())}, desc: ${sorted_desc_i64(xs.clone())}")
+    print("insert 4: ${insert_sorted_i64(sorted_i64(xs.clone()), 4)}")
+    print("index of 9: ${binary_search_i64(sorted_i64(xs.clone()), 9).unwrap_or(-1)}")
+
+    // Statistics
+    let data = [2.0, 4.0, 4.0, 4.0, 5.0, 5.0, 7.0, 9.0]
+    print("mean = ${mean_f64(data.clone())}")
+    print("stddev = ${stddev_f64(data.clone())}")
+    print("min/max = ${min_f64(data.clone())}/${max_f64(data.clone())}")
+
+    // Math
+    print("2^10 = ${pow_i64(2, 10)}, isqrt(144) = ${isqrt_i64(144)}, gcd = ${gcd(48, 36)}")
+    print("clamp(150) = ${clamp_i64(150, 0, 100)}, sign(-9) = ${sign_i64(-9)}")
+
+    // Assertions keep programs honest.
+    assert_eq(counts.len(), 1)
+    assert(seen.contains(7), "set must contain 7")
+    print("ecosystem demo ok")
+}

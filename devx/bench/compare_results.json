@@ -1,0 +1,229 @@
+{
+  "environment": {
+    "python": "3.11.2",
+    "node": "v22.22.3",
+    "gcc": "gcc (Debian 12.2.0-14+deb12u1) 12.2.0",
+    "date": "2026-12-30"
+  },
+  "available": {
+    "C (gcc)": true,
+    "C++ (g++)": true,
+    "Python": true,
+    "JavaScript (Node)": true,
+    "Perl": true,
+    "DEVX interpreter": true,
+    "DEVX native": true
+  },
+  "not_run": {
+    "Rust": "rustc/cargo not installed in sandbox",
+    "Go": "go not installed in sandbox",
+    "Blood": "needs Clang 16+ (only gcc 12 present)",
+    "Zig": "zig not installed in sandbox",
+    "Swift": "swift not installed in sandbox",
+    "Java": "javac not installed in sandbox"
+  },
+  "workloads": {
+    "fib": {
+      "C": {
+        "median_seconds": 0.00138,
+        "runs": 5,
+        "output_verified": true,
+        "output": "46368"
+      },
+      "C++": {
+        "median_seconds": 0.00133,
+        "runs": 5,
+        "output_verified": true,
+        "output": "46368"
+      },
+      "Python": {
+        "median_seconds": 0.01773,
+        "runs": 5,
+        "output_verified": true,
+        "output": "46368"
+      },
+      "JavaScript (Node)": {
+        "median_seconds": 0.03893,
+        "runs": 5,
+        "output_verified": true,
+        "output": "46368"
+      },
+      "Perl": {
+        "median_seconds": 0.02448,
+        "runs": 5,
+        "output_verified": true,
+        "output": "46368"
+      },
+      "DEVX native": {
+        "median_seconds": 0.0013,
+        "runs": 5,
+        "output_verified": true,
+        "output": "46368"
+      },
+      "DEVX interpreter": {
+        "median_seconds": 1.86121,
+        "runs": 3,
+        "output_verified": true,
+        "output": "46368"
+      }
+    },
+    "loopsum": {
+      "C": {
+        "median_seconds": 0.00123,
+        "runs": 5,
+        "output_verified": true,
+        "output": "125000250000"
+      },
+      "C++": {
+        "median_seconds": 0.00179,
+        "runs": 5,
+        "output_verified": true,
+        "output": "125000250000"
+      },
+      "Python": {
+        "median_seconds": 0.04742,
+        "runs": 5,
+        "output_verified": true,
+        "output": "125000250000"
+      },
+      "JavaScript (Node)": {
+        "median_seconds": 0.03996,
+        "runs": 5,
+        "output_verified": true,
+        "output": "125000250000"
+      },
+      "Perl": {
+        "median_seconds": 0.01459,
+        "runs": 5,
+        "output_verified": true,
+        "output": "125000250000"
+      },
+      "DEVX native": {
+        "median_seconds": 0.00193,
+        "runs": 5,
+        "output_verified": true,
+        "output": "125000250000"
+      },
+      "DEVX interpreter": {
+        "median_seconds": 1.89641,
+        "runs": 3,
+        "output_verified": true,
+        "output": "125000250000"
+      }
+    },
+    "strbuild": {
+      "C": {
+        "median_seconds": 0.00124,
+        "runs": 5,
+        "output_verified": true,
+        "output": "20000\n10000"
+      },
+      "C++": {
+        "median_seconds": 0.00214,
+        "runs": 5,
+        "output_verified": true,
+        "output": "20000\n10000"
+      },
+      "Python": {
+        "median_seconds": 0.01266,
+        "runs": 5,
+        "output_verified": true,
+        "output": "20000\n10000"
+      },
+      "JavaScript (Node)": {
+        "median_seconds": 0.036,
+        "runs": 5,
+        "output_verified": true,
+        "output": "20000\n10000"
+      },
+      "Perl": {
+        "median_seconds": 0.00246,
+        "runs": 5,
+        "output_verified": true,
+        "output": "20000\n10000"
+      },
+      "DEVX native": {
+        "median_seconds": 0.5055,
+        "runs": 5,
+        "output_verified": true,
+        "output": "20000\n10000"
+      },
+      "DEVX interpreter": {
+        "median_seconds": 0.19073,
+        "runs": 3,
+        "output_verified": true,
+        "output": "20000\n10000"
+      }
+    }
+  },
+  "builds": {
+    "C": {
+      "fib": {
+        "build_seconds": 0.0788,
+        "binary_bytes": 15992
+      },
+      "loopsum": {
+        "build_seconds": 0.04,
+        "binary_bytes": 15968
+      },
+      "strbuild": {
+        "build_seconds": 0.0704,
+        "binary_bytes": 16120
+      }
+    },
+    "C++": {
+      "fib": {
+        "build_seconds": 0.3606,
+        "binary_bytes": 15992
+      },
+      "loopsum": {
+        "build_seconds": 0.0779,
+        "binary_bytes": 15968
+      },
+      "strbuild": {
+        "build_seconds": 0.3522,
+        "binary_bytes": 16560
+      }
+    },
+    "DEVX native": {
+      "fib": {
+        "build_seconds": 0.235,
+        "binary_bytes": 16248
+      },
+      "loopsum": {
+        "build_seconds": 0.1598,
+        "binary_bytes": 16608
+      },
+      "strbuild": {
+        "build_seconds": 0.1428,
+        "binary_bytes": 16568
+      }
+    }
+  },
+  "startup": {
+    "DEVX interpreter": {
+      "median_seconds": 0.04137,
+      "runs": 7
+    },
+    "Python": {
+      "median_seconds": 0.01179,
+      "runs": 7
+    },
+    "JavaScript (Node)": {
+      "median_seconds": 0.02966,
+      "runs": 7
+    },
+    "Perl": {
+      "median_seconds": 0.00196,
+      "runs": 7
+    },
+    "C binary": {
+      "median_seconds": 0.00123,
+      "runs": 7
+    },
+    "DEVX native binary": {
+      "median_seconds": 0.0012,
+      "runs": 7
+    }
+  }
+}

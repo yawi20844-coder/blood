@@ -1,0 +1,54 @@
+module main
+// bank.devx — structs, methods, ownership (ref/mut ref), Result, match.
+// Run: devxc run examples/bank.devx
+
+type Account {
+    owner: str,
+    balance_cents: i64,
+}
+
+enum TxnResult {
+    Approved(i64),
+    Rejected,
+}
+
+// `mut ref` receiver: borrows the account mutably; the caller keeps it.
+fn Account.deposit(mut ref acct: Account, amount: i64) -> bool {
+    if amount <= 0 { return false }
+    acct.balance_cents = acct.balance_cents + amount
+    true
+}
+
+// Owned receiver would move the account; `ref` borrows it read-only.
+fn Account.balance(ref acct: Account) -> i64 => acct.balance_cents
+
+fn Account.withdraw(mut ref acct: Account, amount: i64) -> Result<i64, str> {
+    if amount <= 0 {
+        return Result.Err("amount must be positive")
+    }
+    if amount > acct.balance_cents {
+        return Result.Err("insufficient funds")
+    }
+    acct.balance_cents = acct.balance_cents - amount
+    Result.Ok(acct.balance_cents)
+}
+
+fn describe(result: Result<i64, str>) -> str {
+    match result {
+        Result.Ok(bal) => "approved, new balance $${bal}",
+        Result.Err(why) => "rejected: ${why}",
+    }
+}
+
+fn main() -> void {
+    let mut acct = Account { owner: "Ada", balance_cents: 10000 }
+    print("opened account for ${acct.owner} with $${acct.balance_cents}")
+
+    print("deposit 2500 -> ${acct.deposit(2500)}")
+    print("balance is $${acct.balance()}")
+
+    print(describe(acct.withdraw(4000)))
+    print(describe(acct.withdraw(999999)))
+    print(describe(acct.withdraw(-5)))
+    print("final balance $${acct.balance()}")
+}

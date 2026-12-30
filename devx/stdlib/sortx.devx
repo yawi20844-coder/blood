@@ -1,0 +1,52 @@
+module std.sortx
+// stdlib/sortx.devx — sorting/searching helpers for [i64].
+// Include by listing the file: devxc run prog.devx stdlib/sortx.devx
+
+/// Return a sorted copy (ascending). The argument is not modified
+/// for the caller-visible semantics of `clone` — the input list
+/// itself is moved into this function (owned parameter).
+fn sorted_i64(xs: [i64]) -> [i64] {
+    let mut out = xs.clone()
+    out.sort()
+    out
+}
+
+/// Return a sorted copy (descending).
+fn sorted_desc_i64(xs: [i64]) -> [i64] {
+    let mut out = xs.clone()
+    out.sort()
+    out.reverse()
+    out
+}
+
+/// Insert v into an ascending-sorted list, returning a new list.
+fn insert_sorted_i64(xs: [i64], v: i64) -> [i64] {
+    let mut out: [i64] = []
+    let mut done = false
+    for x in xs {
+        if !done && v < x {
+            out.push(v)
+            done = true
+        }
+        out.push(x)
+    }
+    if !done { out.push(v) }
+    out
+}
+
+/// Binary search in an ascending-sorted list. Returns the index
+/// wrapped in Option, or None when absent.
+fn binary_search_i64(xs: [i64], target: i64) -> Option<i64> {
+    let mut lo: i64 = 0
+    let mut hi = xs.len() - 1
+    while lo <= hi {
+        let mid = (lo + hi) / 2
+        if xs[mid] == target { return Option.Some(mid) }
+        if xs[mid] < target {
+            lo = mid + 1
+        } else {
+            hi = mid - 1
+        }
+    }
+    Option.None
+}

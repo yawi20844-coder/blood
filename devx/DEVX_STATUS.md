@@ -1,0 +1,111 @@
+# DEVX Status
+
+Last updated: 2026-12-30 (milestones: Phases 0–2 bootstrap + ecosystem layer v0.2.0).
+
+## Phase status
+
+| Phase | Status | Evidence |
+|---|---|---|
+| 0 Audit | ✅ Complete | `DEVX_ARCHITECTURE.md` §1; baseline Aegis 29/29 |
+| 1 Foundations | ✅ Complete | lexer/parser/checker; `DEVX_LANGUAGE_SPEC.md` |
+| 2 Working compiler | ✅ Complete (bootstrap scope) | interpreter + C backend; conformance suite |
+| 3 Memory & safety | 🔨 In progress | ownership/immutability done; arena runtime pending |
+| 4 Performance | ⬜ Not started | bench harness exists; incremental/parallel pending |
+| 5 Production (LLVM) | ⛔ Blocked | no clang/llvm in sandbox |
+| 6 Ecosystem | 🔨 In progress | test/lint/doc/LSP/registry/debug + 5-module stdlib done (v0.2.0); closures/async/modules still pending (language gaps, §12 of spec) |
+| 7 Advanced computing | ⬜ Not started | async/GPU designed, not implemented |
+| 8 Self-hosting | ⬜ Not started | bootstrap is Python; port is staged work |
+| 9 Stabilization | ⬜ Not started | |
+
+## Completed in this milestone
+
+* **Front end**: lexer (spans, interpolation splitting), recursive
+  descent parser, typed-AST annotations, static checker (types,
+  inference, immutability, ownership, exhaustiveness, generics).
+* **Dev backend**: tree-walking interpreter with runtime safety
+  checks (`devxc run`, shebang execution).
+* **Prod backend**: C emitter → gcc/clang native binaries
+  (`devxc build`, `--emit-c`), generated bounds/div-zero/unwrap
+  checks, monomorphized generics, per-type clone/eq/fmt helpers.
+* **Tools**: `devxc`, `devx-build`, `devx-pkg` (local vendoring +
+  offline file registry: publish/search/install), `devx-fmt`,
+  `devx-test`, `devx-lint`, `devx-doc`, `devx-lsp`.
+* **Stdlib** (in-language, both backends): `mathx` (clamp/factorial/
+  gcd/pow/isqrt/sign), `collections` (StrMap/IntSet with
+  `Type.new()` constructors), `strx` (join/split/count/reverse/pad),
+  `sortx` (sorted/binary search/insert), `stats` (sum/mean/
+  variance/stddev/min/max). Demo: `examples/ecosystem.devx`.
+* **Assertions**: `assert`/`assert_eq`/`assert_ne` builtins on both
+  backends (failure prints values + location, exit 1).
+* **Debugging (dev backend)**: `devxc run --trace`, `--break <fn>`
+  stdin debugger (`c`/`p <var>`/`q`).
+* **Language server**: `devx-lsp` — diagnostics on open/change
+  (multi-document programs checked together), hover (decl
+  signatures + local inferred types), completion, definition.
+* **Examples**: hello, bank (struct+enum+Result), lists/strings,
+  generics, wordcount CLI, multi-file project.
+* **Docs**: architecture/audit, language spec, roadmap, security,
+  benchmarks (measured), changelog, README.
+* **Benchmarks**: harness + recorded results (interpreter vs
+  native vs Python vs C reference; Blood blocked, documented).
+* **Bugs found by the ecosystem work and fixed with regression
+  tests**: parser matching string *contents* as operators;
+  block-tail typing leaking assignment types; assignments now
+  return `void`; `Type.new()` associated constructors on the C
+  backend; C sibling-expression evaluation order (now sequenced
+  left-to-right); empty-list element type not stamped (wrong C
+  list constructor emitted).
+
+## Verification (2026-12-30)
+
+| Suite | Result |
+|---|---|
+| `devx/tests` (checker, interpreter, C conformance, tools, LSP) | **76/76 pass** |
+| `aegis/tests` (upstream-of-DEVX prototype, untouched) | 29/29 pass |
+| Native examples (7 programs incl. ecosystem+stdlib) | stdout byte-identical to interpreter |
+| Evaluation-order regressions (interp. parts, args, operands) | left-to-right on both backends (C temp-materialization fix) |
+| Native safety (div-zero, OOB, unwrap) | clean errors, exit 1 |
+
+Run: `python3 -m unittest discover -s tests -t tests` inside `devx/`.
+
+## Known problems (tracked, not hidden)
+
+1. Native backend leaks memory (no allocator ownership yet) —
+   Phase 3 arena/region work.
+2. C backend string case mapping is ASCII-only (interpreter is
+   Unicode-correct) — documented divergence.
+3. JSON builtins are interpreter-only; C backend rejects them at
+   compile time with a clear error.
+4. Native recursion relies on OS stack (interpreter caps depth).
+5. Whole-variable ownership only (no partial moves); `ref` args
+   must be plain variables; method values unsupported.
+6. No incremental compilation, no parallel checking, no fuzzing
+   yet (Phase 4).
+7. Blood/Rust/etc. comparisons blocked by missing toolchains
+   (Clang 16+, rustc) in the sandbox.
+8. LSP position mapping assumes ASCII (UTF-16 code units are not
+   converted for non-ASCII sources).
+9. `devx-lint` unused-function analysis is name-based (a same-named
+   local can mask a truly unused function — false negative only);
+   `devx-doc` signatures omit default values.
+
+## Next milestone (Phases 3+4; ecosystem follow-ups inline)
+
+Ecosystem follow-ups before/alongside Phase 3: closures still the
+largest language gap; native-backend debug info (dev-backend
+debugger only today); `devx-lsp` rename/rename-symbol and
+multi-root workspaces.
+
+1. Arena/region allocation in the generated C runtime with
+   ownership-driven freeing for lists/strings (keep leak-free
+   correctness via conformance suite).
+2. Closures with captures (front-end + both backends) and
+   list patterns — the two largest Phase-2 language gaps.
+3. Incremental `devxc check` cache (per-function, content-hashed)
+   with measured speedup on the examples/project.
+4. Parser fuzzer harness with seed corpus from `examples/`.
+5. Rival benchmark implementations (identical algorithms) once
+   toolchains permit; Blood first (needs Clang 16+ install).
+
+Acceptance: new behavior lands with tests; conformance stays
+green; `DEVX_BENCHMARKS.md` re-recorded, never edited by hand.

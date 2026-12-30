@@ -1,0 +1,4 @@
+# DEVX project file (v0.1 format).
+name = "devx-project-example"
+entry = "src/main.devx"
+sources = ["src/main.devx", "src/util.devx", "../../stdlib/mathx.devx"]

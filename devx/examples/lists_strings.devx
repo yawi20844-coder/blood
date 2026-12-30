@@ -1,0 +1,30 @@
+module main
+// lists_strings.devx — collections and strings, safely.
+// Run: devxc run examples/lists_strings.devx
+
+fn main() -> void {
+    let mut xs = [5, 2, 8, 1]
+    xs.push(3)
+    xs.sort()
+    print("sorted: ${xs}, len=${xs.len()}")
+    print("first=${xs[0]}, last=${xs[xs.len() - 1]}")
+    print("slice=${xs[1..3]}, contains 8: ${xs.contains(8)}")
+    print("pop -> ${xs.pop().unwrap_or(-1)}, now len=${xs.len()}")
+
+    let names = ["ada", "brian", "cleo"]
+    // (No join in the v0.1 core; build text manually — strings are immutable.)
+    let mut joined = ""
+    let mut first = true
+    for n in names {
+        if !first { joined = joined + ", " }
+        first = false
+        joined = joined + n.upper()
+    }
+    print("loud: ${joined}")
+
+    let text = "  Hello, DEVX world  "
+    print("trimmed: '${text.trim()}'")
+    print("words: ${text.trim().split(" ")}")
+    print("chars count: ${"héllo".len()}, first char: ${"héllo".chars()[0]}")
+    print("repeat: ${"ab".repeat(3)}")
+}

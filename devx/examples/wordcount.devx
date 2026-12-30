@@ -1,0 +1,23 @@
+module main
+// wordcount.devx — a small Linux CLI tool.
+// Run: devxc run examples/wordcount.devx somefile.txt
+// Arguments after the file are available via args(). File access is
+// explicit (read_text); a missing file is a clean, located error.
+
+fn main() -> void {
+    let argv = args()
+    if argv.len() == 0 {
+        print("usage: devxc run examples/wordcount.devx <file>")
+        return
+    }
+    let path = argv[0]
+    let text = read_text(path)
+    let mut count = 0
+    for w in text.split(" ") {
+        if w.trim().len() > 0 && w.trim() != "\n" {
+            count = count + 1
+        }
+    }
+    let lines = read_lines(path).len()
+    print("${path}: ${count} words reported, ${lines} lines, ${text.len()} chars")
+}

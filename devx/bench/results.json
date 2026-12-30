@@ -1,0 +1,25 @@
+{
+  "workloads": {
+    "loopsum_500k": {
+      "devx_interpreter_s": 1.6952563400000145,
+      "devx_native_s": 0.0014197839999496864,
+      "python_s": 0.03989186600006178
+    },
+    "fib24": {
+      "devx_interpreter_s": 1.4986851070000284,
+      "devx_native_s": 0.0011951460001000669,
+      "python_s": 0.015627514000016163,
+      "c_reference_s": 0.0011747370000421142
+    }
+  },
+  "compiler": {
+    "check_bank_devx_s": 0.03673538099997131,
+    "build_bank_devx_s": 0.11487961099999211
+  },
+  "binary_bytes": {
+    "loopsum_native": 16608,
+    "fib_native": 16248,
+    "c_reference_fib": 15992
+  },
+  "blood": "BLOCKED: no blood binary and no Clang 16+ in sandbox"
+}

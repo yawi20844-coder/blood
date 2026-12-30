@@ -1,0 +1,45 @@
+module main
+// hello.devx — a tour of DEVX basics. Run: devxc run examples/hello.devx
+
+fn square(x: i64) -> i64 => x * x
+
+fn classify(score: i64) -> str {
+    match score {
+        100 => "perfect",
+        _ => if score >= 90 { "A" }
+             else if score >= 80 { "B" }
+             else if score >= 70 { "C" }
+             else { "pass" },
+    }
+}
+
+fn main() -> void {
+    // Immutable by default; mutation is explicit (`let mut`).
+    let greeting = "Hello"
+    let mut counter = 0
+    counter = counter + 1
+    print("${greeting} #${counter} from DEVX!")
+
+    // Ranges, loops, compound assignment.
+    let mut total = 0
+    for i in 0..5 {
+        total += square(i)
+    }
+    print("sum of squares 0..5 = ${total}")
+
+    // No null: Option. Safe lookup with a fallback.
+    let xs = [10, 20, 30]
+    print("xs.get(1) = ${xs.get(1).unwrap_or(-1)}")
+    print("xs.get(9) = ${xs.get(9).unwrap_or(-1)}")
+
+    // Exhaustive match.
+    print("grade 87 -> ${classify(87)}")
+
+    // while + break with a value from loop.
+    let mut n = 0
+    let result = loop {
+        n = n + 1
+        if n >= 3 { break n * 10 }
+    }
+    print("loop result = ${result}")
+}
