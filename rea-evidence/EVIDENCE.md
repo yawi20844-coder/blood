@@ -242,3 +242,50 @@ uploading the tarball via attachment would unblock rea/Blood work instantly.
 DEVX development therefore continues from Blood's in-repo source design.
 
 `./rea doctor` and `rea setup` were run as the user directed.
+
+## Addendum 5 — Blood benchmark (bench/): attempted, blocked on toolchain
+
+User selected option 2 (Blood's benchmark system, `bench/`) over REA and
+the DEVX benchmark. Fresh retry 2026-12-30, all routes checked:
+
+1. **Release tarball**: `gh release download v0.0.28` still EOFs on
+   `release-assets.githubusercontent.com` (outside egress allowlist).
+   Even `SHA256SUMS.txt` (631 B) cannot be fetched. `/tmp/blood-dl2` empty.
+2. **install.sh**: `tools/install/install.sh` downloads from
+   `github.com/anomalyco/blood/releases/download/...` — same redirect, same block.
+3. **Source build**: `codeload.github.com` tarballs ARE reachable, but the
+   compiler is self-hosted (written in Blood, `compiler/`); building it
+   needs an existing `blood` binary, and Linux codegen needs Clang 16+
+   (bench runner wants `clang-23`, or `$BLOOD_CC`). Neither exists here.
+4. **apt**: `apt-get update` fails — `deb.debian.org` unreachable
+   (`Connection failed`); no clang installable. `sudo` exists but is useless
+   without network. Debian 12 only ships clang-14 anyway (< 16).
+5. **npm third-party**: `@sigmasd/blood-wasm@0.0.25` exists (unofficial,
+   from `sigmaSd/blood-repl`, a web-playground library, no CLI bin, older
+   than v0.0.28). Not used: unofficial provenance and it cannot run the
+   native `blood-dev bench-run` harness, so numbers from it would not be
+   Blood's benchmark.
+
+What IS established about `bench/` (from `bench/manifest.json` + README,
+validated by script: schema 1, 29 suites, all targets exist):
+
+- 15 active: cli-bgrep (vs rg), cli-bfd (vs fd), cli-bjq (vs jq/jaq),
+  cli-bawk (vs mawk/gawk), cli-bdiff (vs diff), cli-bwc (vs wc),
+  compress (vs zstd/gzip), ui (self-only), bsqlite (vs sqlite3),
+  bsed (vs sed), bsort (vs sort), bdu (vs du/dua), bhash (vs b3sum/sha256sum),
+  blood-test (vs cargo/go/zig/bun), rebuild-http-sqlite (self-only)
+- 14 planned: 1brc, zoekt, jsonbench, tasks, ingress, io-uring, wasm,
+  bvr, blood-sd, bcsv, btoml, bmd, bfzf, terminal
+- Runner: `blood-dev bench-run` (itself Blood code) building each Blood
+  tool fresh per run, ABBA interleaving via `apps/bbench`, SHA-256/CRC
+  output-parity gates, regression gates (default max 5% wall time),
+  `--pin-core` via taskset. Requires: `blood` binary + clang-23
+  (or `$BLOOD_CC`), rivals installed per suite.
+- Sandbox rivals present: rg, jq, mawk, diff, wc, sed, sort, du,
+  sha256sum, gzip, node. Missing: fd, jaq, gawk, dua, b3sum, zstd,
+  sqlite3, cargo, go, zig, bun, and all planned-suite rivals.
+
+Unblock: attach `blood-0.0.28-linux-x86_64.tar.gz` (or a machine with
+blood + clang-23). Then: verify SHA-256, `blood --version`, and
+`blood-dev bench-run --suite cli-bwc --runs 10` etc. No Blood benchmark
+numbers are claimed until that runs for real.
